@@ -36,7 +36,7 @@ QMLLINT     := /usr/lib/qt6/bin/qmllint
 .PHONY: shaders help deps deps-install install uninstall install-system uninstall-system reload enable disable status hot \
         lint lint-reuse lint-qml lint-shell lint-shader lint-deadcode lint-python \
         tools fixtures fixtures-check play nest nest-down nest-clients nest-fixtures nest-reload nest-shot nest-log nest-clean nest-cmd \
-        tutorial test test-panel test-decor test-two-outputs test-shim golden unit demo video clean stage dist pkgbuild aur aur-passthrough release tour \
+        tutorial test test-panel test-decor test-two-outputs test-shim golden unit demo video clean stage dist pkgbuild aur aur-passthrough release-prepare release-publish tour \
         plugin plugin-try plugin-install-system plugin-status
 
 help: ## Show this help
@@ -357,9 +357,9 @@ pkgbuild: ## Write dist/PKGBUILD (effect) and dist/passthrough/PKGBUILD (plugin)
 
 # The AUR repository is a git remote of its own; the package there is the
 # generated PKGBUILD, its install file and .SRCINFO, with checksums taken
-# from the GitHub tag tarball, so `make release` comes first.
+# from the GitHub tag tarball, so `make release-publish` comes first.
 AUR_DIR := $(BUILD)/aur
-aur: pkgbuild ## Publish or update the AUR package from the v$(VERSION) tag (run after make release)
+aur: pkgbuild ## Publish or update the AUR package from the v$(VERSION) tag (run after make release-publish)
 	@[ -d $(AUR_DIR)/.git ] || git clone -q ssh://aur@aur.archlinux.org/kwin-canvas.git $(AUR_DIR)
 	@cd $(AUR_DIR) && git pull -q --rebase 2>/dev/null || true
 	cp $(DIST)/PKGBUILD $(DIST)/kwin-canvas.install $(AUR_DIR)/
@@ -367,7 +367,7 @@ aur: pkgbuild ## Publish or update the AUR package from the v$(VERSION) tag (run
 	cd $(AUR_DIR) && git add PKGBUILD kwin-canvas.install .SRCINFO && git commit -q -m "kwin-canvas $(VERSION)" && git push -q origin HEAD:master
 	@echo "published: https://aur.archlinux.org/packages/kwin-canvas"
 
-aur-passthrough: pkgbuild ## Publish or update the AUR package for the pass-through plugin (run after make release)
+aur-passthrough: pkgbuild ## Publish or update the AUR package for the pass-through plugin (run after make release-publish)
 	@[ -d $(AUR_PT_DIR)/.git ] || git clone -q ssh://aur@aur.archlinux.org/kwin-canvas-passthrough.git $(AUR_PT_DIR)
 	@cd $(AUR_PT_DIR) && git pull -q --rebase 2>/dev/null || true
 	cp $(DIST)/passthrough/PKGBUILD $(DIST)/passthrough/kwin-canvas-passthrough.install $(AUR_PT_DIR)/
@@ -375,10 +375,15 @@ aur-passthrough: pkgbuild ## Publish or update the AUR package for the pass-thro
 	cd $(AUR_PT_DIR) && git add PKGBUILD kwin-canvas-passthrough.install .SRCINFO && git commit -q -m "kwin-canvas-passthrough $(VERSION)" && git push -q origin HEAD:master
 	@echo "published: https://aur.archlinux.org/packages/kwin-canvas-passthrough"
 
-release: dist ## Tag v$(VERSION) and publish a GitHub release with the tarballs (needs a clean tree)
-	@git diff --quiet || { echo "uncommitted changes"; exit 1; }
+# main takes merge requests only, so a release is two steps; dev/release.sh has the checks.
+release-prepare: ## Push release/X.Y.Z (VERSION bumped, cut from origin/main) and open its MR: make release-prepare VERSION=X.Y.Z
+	dev/release.sh prepare $(VERSION)
+
+release-publish: ## After the release MR is merged, on main at origin/main: tag v$(VERSION), push the tag, publish a GitHub release with the tarballs
+	dev/release.sh check $(VERSION)
+	$(MAKE) dist
 	git tag -a v$(VERSION) -m "kwin-canvas $(VERSION)"
-	git push origin main v$(VERSION)
+	git push origin v$(VERSION)
 	gh release create v$(VERSION) $(DIST)/*.tar.gz $(DIST)/SHA256SUMS --title "kwin-canvas $(VERSION)" --notes-file docs/release-notes.md
 
 clean: ## Remove build output

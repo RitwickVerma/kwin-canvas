@@ -238,7 +238,15 @@ older tree, not a check: it goes stale with every edit, so confirm a hit with
   a picture; anything that depends on a real video is checked live, by the user.
 - **`qmllint` is called by absolute path** (`/usr/lib/qt6/bin/qmllint`) because
   the Qt5 build in `/usr/bin` answers to the same name.
-- **`make release`, `make aur` and `make aur-passthrough`** publish to the
+- **A release is two steps, because `main` takes merge requests only.**
+  `make release-prepare VERSION=X.Y.Z` pushes `release/X.Y.Z` (cut from
+  `origin/main`, `VERSION` bumped) and opens its MR; release notes go into `main`
+  before that. Once it is merged, `make release-publish` on `main` at `origin/main`
+  tags the merge commit, pushes only the tag and makes the GitHub release; then
+  `make aur` and `make aur-passthrough`. `dev/release.sh` refuses a dirty checkout,
+  a HEAD that is not `origin/main`, a `VERSION` that does not match, and an
+  existing tag.
+- **`make release-publish`, `make aur` and `make aur-passthrough`** publish to the
   upstream project's GitHub releases and AUR packages. Do not run them from a
   fork; `docs/status.md` has this fork's remote setup.
 
