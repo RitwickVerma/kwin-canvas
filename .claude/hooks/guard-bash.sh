@@ -6,13 +6,15 @@
 # install into, reload or capture the user's live KWin/Plasma session, or publish a release.
 # Allowed: everything that stays in the nested KWin (make test/play/demo/golden/nest-*,
 # dev/nest.sh, or a command whose DBUS_SESSION_BUS_ADDRESS / WAYLAND_DISPLAY points at a nest).
-# A speed bump against mistakes, not a sandbox: a script file that does the same is not seen.
+# A check that times out or fails blocks too. A speed bump against mistakes, not a sandbox:
+# writing a script and running it, python -c code and base64 | bash go past it.
 # Escape hatch for the user, not the agent: start Claude with KWIN_CANVAS_ALLOW_LIVE=1.
 # Tests: bash .claude/hooks/test-guard-bash.sh
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=SCRIPTDIR/lib-cmd.sh
 source "$HERE/lib-cmd.sh"
+guard_budget "${GUARD_BUDGET_S:-8}"
 guard_read_input
 [ "${KWIN_CANVAS_ALLOW_LIVE:-}" = 1 ] && exit 0
 cd "$GUARD_CWD" 2>/dev/null || true
@@ -60,12 +62,15 @@ while IFS= read -r seg; do
             [ -z "$PROG" ] && session_nested=1 # export DBUS_SESSION_BUS_ADDRESS=<the nest's bus>
         fi
     done
-    [ -n "$PROG" ] || continue
+    # before the program check: `exec 3>~/.config/kwinrc` has no program
     for f in "${SEG_REDIR[@]+"${SEG_REDIR[@]}"}"; do
-        printf '%s' "$f" | grep -qE "$live_files" && block "a redirect writes the live KWin/Plasma configuration or packages" "$seg"
+        [[ $f =~ $live_files ]] && block "a redirect writes the live KWin/Plasma configuration or packages" "$seg"
     done
+    [ -n "$PROG" ] || continue
+    lc_unchecked && block "$LC_REASON" "$seg"
     case "$PROG" in
     make | just)
+        [ "$SEG_OPAQUE" = 1 ] && block "$PROG targets that are not literal words (a \$variable, brace, xargs) cannot be checked" "$seg"
         for a in "${ARGS[@]+"${ARGS[@]}"}"; do
             [[ $a =~ ^($live_make)$ ]] && block "make $a touches the live session" "$seg"
             [[ $a =~ ^($publish_make)$ ]] && block "make $a publishes a release; the owner does that" "$seg"

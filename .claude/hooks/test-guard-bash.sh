@@ -72,5 +72,17 @@ A on-feature 'grep -rn "org.kde.KWin" effect/'
 A on-feature 'cat ~/.config/kwinrc'
 A on-feature 'ls # make hot'
 
+# F<n>: let through by the 2026-11-27 guard (MR !19 review, finding n). GUARD=<that copy> fails each.
+B on-feature 'exec 3>~/.config/kwinrc'                                        # F7: a redirect with no program
+B on-feature '$(echo qdbus6) org.kde.KWin /KWin reconfigure'                  # F6
+B on-feature 'eval eval eval eval eval make hot'                              # F6
+B on-feature 'echo hot | xargs make'                                          # F6
+B on-feature 'make {hot,}'                                                    # F6
+B on-feature "\$'\\x71dbus6' org.kde.KWin /KWin reconfigure"
+big=$(for i in $(seq 300); do printf 'V%d=x; ' "$i"; done; echo ls)
+GUARD_BUDGET_S=0.05 B on-feature "$big"                                       # F1: past its budget it blocks
+A on-feature "$big"
+A on-feature 'make play lint'
+
 echo "guard-bash tests: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
