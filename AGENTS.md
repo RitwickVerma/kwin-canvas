@@ -19,7 +19,10 @@ stands right now is [docs/status.md](docs/status.md).
    screenshot or recording of the live desktop, no `make hot`, unless the user
    asked for that in the message. The user may be in a game. Run tests hidden
    (`NEST_VIRTUAL=1`, below), and remember the nest uses the real GPU: leave
-   long soaks until the user says the machine is free.
+   long soaks until the user says the machine is free. For Claude Code,
+   `.claude/hooks/guard-bash.sh` blocks the usual forms of these (a speed bump,
+   not a sandbox; `bash .claude/hooks/test-guard-bash.sh` tests it, and its
+   `lib-cmd.sh` is vendored, so it is never edited here).
 2. **A QML edit needs a nest restart** (`make nest-reload`), not `make reload`:
    KWin's QML engine holds the component it compiled, so neither a reload nor
    clearing the QML cache picks up a new `main.qml`. In a live session only a
