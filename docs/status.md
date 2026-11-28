@@ -487,7 +487,7 @@ satellites, the harness, settings and docs, performance), what was not done that
 
 `main` is a fork of [`aaronsb/kwin-canvas`](https://github.com/aaronsb/kwin-canvas)
 (remote `upstream`, GPL-2.0-or-later). `origin` is the GitLab fork
-(`git@gitlab.com:ritwick7/kwin-canvas.git`) and is pushed. `make release`, `make aur`
+(`git@gitlab.com:ritwick7/kwin-canvas.git`) and is pushed. `make release-publish`, `make aur`
 and `make aur-passthrough` publish to upstream and are not ours to run. The fork's
 own work is `git log --oneline upstream/main..HEAD`.
 

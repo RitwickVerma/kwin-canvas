@@ -93,7 +93,7 @@ calls. `make dist` makes one tarball per package for `kpackagetool6` or the
 KDE Store.
 `make pkgbuild` writes `dist/PKGBUILD` for the AUR from
 `packaging/PKGBUILD.in`, plus `dist/passthrough/PKGBUILD` for the plugin,
-and `make aur` and `make aur-passthrough` publish them after `make release`
+and `make aur` and `make aur-passthrough` publish them after `make release-publish`
 has put the tag on GitHub. Users then enable the effect
 in Desktop Effects or with step 3's D-Bus call. KWin keeps the version it
 compiled at login, so an upgrade takes effect at the next login; the package
