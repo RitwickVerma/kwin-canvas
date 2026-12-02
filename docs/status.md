@@ -44,6 +44,24 @@ and back to where it began, the dock approach, and a wallpaper that is not a pic
 to 12% (all on the compositor's main thread). The idle bob was the one decorative
 cost, 21% of a core zoomed out, and is gone.
 
+**A resize in the hold smeared the blur (2026-12-02).** The owner: "resizing windows while
+holding mb4 makes the background transparent glitch incorrect geometry". The owner's Better Blur
+DX blurs every window but tandem (`BlurNonMatching`), so in the canvas every window sits on a
+blurred-wallpaper patch. Reproduced in the hidden nest with those settings and an MB4 hold
+dragging KCalc's corner grip: mid-drag a patch larger than KCalc covered KWrite and Konsole
+(they looked see-through) with a black wedge at its edge; with `ThumbnailBlur` off nothing was
+wrong, and with Rounded Corners alone nothing either. The patch was placed as its rect over
+`thumb.entry.width` times the picture's width, and that middle term was a binding on a JS
+object's field, read once when the delegate got its entry: through a resize the rects and the
+picture followed the new size and the divisor did not. The fractions now come from
+`blurOf` with the rects (`Logic.blurParts`), from one reading of the size. Verified: `223`'s
+new check (KCalc resized from 480x420 to 600x520 in the open canvas; Konsole under it and KWrite
+beside it compared with `ThumbnailBlur` off) measured rmse 0.283 and 0.344 before the fix and 0
+after; `223`, `222`, `103`, `116` and `10`: 81 pass, 0 fail; the MB4 grip drag mid-frame shows
+the patch inside KCalc; `make unit` (logic 406: `blurParts`), `make lint`. Not verified: live,
+where the scene loads at login (`ui.qml` hot-loads, `main.qml` does not, and the scene falls
+back to its old division under an older `main.qml`).
+
 **The decoration's accent, and doctor naming whose QML failed (2026-11-19).** `doctor` after the
 day's install: "FAIL qml 1 distinct QML errors from the effect since boot, the first: main.qml:32:1:
 QML Decoration: Binding loop detected for property "accent" (the canvas may be half built;

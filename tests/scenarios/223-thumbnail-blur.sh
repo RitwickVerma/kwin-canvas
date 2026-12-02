@@ -69,6 +69,31 @@ run_scenario() {
     d=$(region_rmse "$OUT/tb-blur.png" "$OUT/tb-sharp.png" "300x200+200+700")
     assert_true "an opaque window is the same pixels (rmse $d)" "$(awk -v d="${d:-1}" 'BEGIN{print (d < 0.004)}')" -eq 1
 
+    # A window resized while the canvas is up keeps its blur inside its own frame. The patch was
+    # placed as its rect over the window's size times the picture's size, and the size in the
+    # middle was read once, when the delegate got its entry: through a resize (a grip dragged
+    # in the MB4 hold, an app resizing itself) the patch grew by the new size over the old,
+    # past the window and over the windows beside it (2026-12-02). KCalc, opaque, grows from
+    # 480x420 to 600x520 in the open canvas; KWrite stands to its right and Konsole below it.
+    opacity_of KCalc 1 >/dev/null
+    kwriteconfig6 --file "$CONF/kwinrc" --group Effect-kwin-canvas --key ThumbnailBlur --delete
+    arrange >/dev/null
+    open_1to1; sleep 0.6
+    kwinjs 'workspace.stackingOrder.forEach(function (x) { if (String(x.caption).indexOf("KCalc") >= 0) x.frameGeometry = {x: x.frameGeometry.x, y: x.frameGeometry.y, width: 600, height: 520}; });' 1
+    shot "$OUT/tb-resized.png" >/dev/null
+    c cancel >/dev/null; sleep 0.6
+    assert_eq "KCalc took the new size" "$(js "for (const w of workspace.windowList()) if (String(w.caption).indexOf('KCalc') >= 0) out(Math.round(w.frameGeometry.width) + 'x' + Math.round(w.frameGeometry.height))" | head -1)" 600x520
+    setcfg ThumbnailBlur false
+    open_1to1; sleep 0.6
+    shot "$OUT/tb-resized-sharp.png" >/dev/null
+    c cancel >/dev/null; sleep 0.6
+    # KCalc's frame is now 100,120 to 700,640: Konsole's text just under its bottom edge, and
+    # KWrite's just past its right edge, are what the windows themselves show.
+    d=$(region_rmse "$OUT/tb-resized.png" "$OUT/tb-resized-sharp.png" "500x100+110+650")
+    assert_true "a resized window's blur stays off the window below it (rmse $d)" "$(awk -v d="${d:-1}" 'BEGIN{print (d < 0.004)}')" -eq 1
+    d=$(region_rmse "$OUT/tb-resized.png" "$OUT/tb-resized-sharp.png" "120x300+710+150")
+    assert_true "and off the window beside it (rmse $d)" "$(awk -v d="${d:-1}" 'BEGIN{print (d < 0.004)}')" -eq 1
+
     opacity_of KCalc 1 >/dev/null
     nq org.kde.KWin /Effects org.kde.kwin.Effects.unloadEffect better_blur_dx >/dev/null 2>&1
     kwriteconfig6 --file "$CONF/kwinrc" --group Effect-kwin-canvas --key ThumbnailBlur --delete

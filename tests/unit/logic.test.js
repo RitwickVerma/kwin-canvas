@@ -257,6 +257,12 @@ ok("no window is not", !L.isGameWindow(null));
     const bbdx = { effect: "better_blur_dx", strength: 9, noise: 2, radius: 16, force: "all-but", classes: [], menus: true, docks: true, regions: {} };
     const same = function (a, b) { return JSON.stringify(a) === JSON.stringify(b); };
     ok("an empty all-but list blurs every window's whole frame", same(L.blurRects(W({}), bbdx), [[0, 0, 800, 500]]));
+    // The patches as fractions of the window they were made for: a whole frame is the whole
+    // picture at any size, so a resize cannot make it spill past the window.
+    ok("blurParts: a whole frame is the whole picture", same(L.blurParts([[0, 0, 800, 500]], 800, 500), [[0, 0, 1, 1]]));
+    ok("blurParts: a region is its share of the window", same(L.blurParts([[200, 100, 400, 250]], 800, 500), [[0.25, 0.2, 0.5, 0.5]]));
+    ok("blurParts: no rects, no parts; a zero size divides by one", L.blurParts([], 800, 500).length === 0 && L.blurParts(null, 0, 0).length === 0
+        && same(L.blurParts([[0, 0, 4, 2]], 0, 0), [[0, 0, 4, 2]]));
     ok("but never the desktop", L.blurRects(W({ desktop: true }), bbdx).length === 0);
     ok("nor a caption-less undecorated window of no known type", L.blurRects(W({ untitledUnknown: true }), bbdx).length === 0);
     const only = Object.assign({}, bbdx, { force: "only", classes: ["org.kde.konsole"], menus: false });
