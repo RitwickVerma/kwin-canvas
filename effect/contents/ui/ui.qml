@@ -935,22 +935,31 @@ Item {
                 // trail of a held window: a few pixels of a blur. The model is a count, so a frame
                 // never rebuilds it.
                 readonly property var blurRects: { effect.blurStyle; effect.ql; effect.revision; return view.blurOn && effect.blurRectsOf ? effect.blurRectsOf(thumb.entry) : []; }
+                // The same patches as fractions of the window, made with the rects from one
+                // reading of its size (effect.blurPartsOf), placed against the picture's size.
+                // The size divided by here was read once, when the delegate got its entry, so
+                // through a resize the patch grew past the window by the new size over the old
+                // (2026-12-02). An effect from before blurPartsOf (a hot reload) divides here.
+                readonly property var blurParts: {
+                    effect.blurStyle; effect.ql; effect.revision;
+                    if (view.blurOn && effect.blurPartsOf) return effect.blurPartsOf(thumb.entry);
+                    const ew = Math.max(1, thumb.entry.width), eh = Math.max(1, thumb.entry.height);
+                    return thumb.blurRects.map(function (r) { return [r[0] / ew, r[1] / eh, r[2] / ew, r[3] / eh]; });
+                }
                 Repeater {
-                    model: thumb.blurRects.length
+                    model: thumb.blurParts.length
                     delegate: ShaderEffect {
                         required property int index
-                        readonly property var r: thumb.blurRects[index] || [0, 0, 0, 0]
-                        readonly property real ew: Math.max(1, thumb.entry.width)
-                        readonly property real eh: Math.max(1, thumb.entry.height)
+                        readonly property var p: thumb.blurParts[index] || [0, 0, 0, 0]
                         Component.onCompleted: effect.noteBuilt("blur")
-                        x: r[0] / ew * thumb.width
-                        y: r[1] / eh * thumb.height
-                        width: r[2] / ew * thumb.width
-                        height: r[3] / eh * thumb.height
+                        x: p[0] * thumb.width
+                        y: p[1] * thumb.height
+                        width: p[2] * thumb.width
+                        height: p[3] * thumb.height
                         z: -1
                         visible: effect.ql < 3
                         property var wall: wallBlurTex
-                        property vector4d patchRect: Qt.vector4d(r[0] / ew, r[1] / eh, r[2] / ew, r[3] / eh)
+                        property vector4d patchRect: Qt.vector4d(p[0], p[1], p[2], p[3])
                         // The window on the screen, scaled about its centre as the delegate is.
                         property vector4d area: Qt.vector4d((thumb.x + thumb.width * (1 - thumb.scale) / 2) / view.width,
                                                             (thumb.y + thumb.height * (1 - thumb.scale) / 2) / view.height,

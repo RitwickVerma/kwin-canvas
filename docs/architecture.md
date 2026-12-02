@@ -1127,7 +1127,11 @@ Three things a QML scene effect cannot reach, so the pass-through plugin does th
   some window wears a patch (`anyBlurred`): KWin's stock blur is loaded by default, and over a
   video wallpaper the chain re-rendered on every video frame for no patch at all. Each window's
   rectangles are kept under its size, names and the blur effect's settings (`blurMemo`), so a
-  drag compiles no class pattern. `ThumbnailBlur` turns it off, and the fidelity ladder drops it
+  drag compiles no class pattern, together with the same rectangles as fractions of that size
+  (`Logic.blurParts`), which the scene places against the picture's own size: the rectangles
+  and the size they are divided by are one reading. (Divided in the scene by a size read when
+  the delegate got its entry, a resize made the patch spill past the window by the new size
+  over the old, over the windows beside it; `223` checks.) `ThumbnailBlur` turns it off, and the fidelity ladder drops it
   with the corners (`ql` 2); the state line's `blur=` counts each window's rectangles.
 
 `make shaders` compiles `effect/contents/shaders/*.frag` with qsb into the committed `.qsb`

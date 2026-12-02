@@ -8,6 +8,12 @@ float, dodge and snap; two monitors share one plane; a panel decor, a map widget
 decoration come with it; and `kwin-canvas doctor` and `setup` keep the install and KDE's settings
 honest. The lines below are the detail, newest first.
 
+- Resizing a window in the canvas no longer smears its blur over its neighbours. With a blur
+  effect on (Better Blur DX blurring every window, say), a window resized while the canvas was
+  up (a grip dragged in the MB4 hold, an app resizing itself) had its blurred-wallpaper patch
+  grow past its frame by the new size over the old: the windows beside it seemed to turn
+  see-through, with a stray dark wedge, until the hold ended. The patch now fits the window at
+  every step.
 - The canvas no longer crowds a game off a full graphics card. Every open started at full
   quality and stepped down only after a second load reading two seconds later, so with a game
   filling the card each open first asked the NVIDIA driver for the canvas's textures; 14 of an

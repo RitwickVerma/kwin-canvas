@@ -179,6 +179,15 @@ function blurRects(w, style) {
     return out;
 }
 
+// The blur's patches as fractions of the window, [x, y, w, h] in 0..1, from rects made for a
+// window of width x height. The scene draws a fraction against the picture's own size, so the
+// rects and the size they are divided by must be one reading: divided by a size read at
+// another moment, a resize made the patch spill past the window by the new size over the old.
+function blurParts(rects, width, height) {
+    const w = Math.max(1, Number(width) || 0), h = Math.max(1, Number(height) || 0);
+    return (rects || []).map(function (r) { return [r[0] / w, r[1] / h, r[2] / w, r[3] / h]; });
+}
+
 // ---- frame authority: the pure half -----------------------------------------
 // KWin keeps a window reachable: at least 100 px of its width (or all of a narrower window) over
 // a monitor, and its top edge from the monitor's top down to 28 px above its bottom (measured on

@@ -5978,19 +5978,26 @@ KWin.SceneEffect {
         return false;
     }
     property int blurStyleRev: 0
-    function blurRectsOf(e) {
-        if (!e || !e.window || e.window.deleted || ql >= 2 || !blurStyle.effect) return [];
+    // A window's blur: { rects } in its frame's pixels and { parts } the same as fractions of it
+    // (Logic.blurParts), made from one reading of its size. The scene places a patch by its
+    // fraction, so the patch fits the picture at any size; a resize no longer spills it over
+    // the windows beside it.
+    readonly property var noBlur: ({ rects: [], parts: [] })
+    function blurOf(e) {
+        if (!e || !e.window || e.window.deleted || ql >= 2 || !blurStyle.effect) return noBlur;
         const w = e.window, id = String(w.internalId);
         const untitledUnknown = w.windowType === -1 && w.noBorder && !w.caption;
         const key = blurStyleRev + "|" + e.width + "|" + e.height + "|" + w.resourceClass + "|" + w.resourceName + "|" + (untitledUnknown ? 1 : 0);
         const hit = blurMemo[id];
-        if (hit && hit.key === key) return hit.rects;
+        if (hit && hit.key === key) return hit;
         const rects = Logic.blurRects({ id: id, cls: w.resourceClass, name: w.resourceName, width: e.width, height: e.height,
                                         desktop: w.desktopWindow, dock: w.dock, menu: w.menu || w.popupMenu || w.dropdownMenu,
                                         untitledUnknown: untitledUnknown }, blurStyle);
-        blurMemo[id] = { key: key, rects: rects };
-        return rects;
+        blurMemo[id] = { key: key, rects: rects, parts: Logic.blurParts(rects, e.width, e.height) };
+        return blurMemo[id];
     }
+    function blurRectsOf(e) { return blurOf(e).rects; }
+    function blurPartsOf(e) { return blurOf(e).parts; }
     // The blur's corners: the window's own where the Rounded Corners effect gives it some, else
     // Better Blur DX's radius on a frame it blurs whole, which it squares off when maximized.
     function blurCornerOf(e, cornerR, rects) {
