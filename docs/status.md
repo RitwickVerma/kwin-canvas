@@ -44,6 +44,30 @@ and back to where it began, the dock approach, and a wallpaper that is not a pic
 to 12% (all on the compositor's main thread). The idle bob was the one decorative
 cost, 21% of a core zoomed out, and is gone.
 
+**A login's windows held at their spots (2026-12-03).** The owner: "The window position remember
+is thoroughly broken why do I get windows which I closed already still open when I reboot". Two
+causes, read from the live session's files and journal without driving it. The windows that
+reopened were Plasma's, not the canvas's: Plasma 6.8's fallback session restore relaunched
+Serein, Brave and Tandem from `~/.local/state/plasmasessionrestorestaterc`, which
+`plasma-fallback-session-save` writes only at a clean logout (14:01), and the session after it
+ended at 15:52:28 with no shutdown at all (the journal stops; NVIDIA VA-space mapping failures in
+the minutes before), so the 14:01 list came back, apps closed since included. The canvas cannot
+choose which apps start; the owner was told. The canvas's part: Remember Window Positions (on,
+for every app not on its blacklist, with its session restore) restores after the canvas does,
+once more 1 s after a window appears (its backup timer; the canvas's restore runs at 900 ms) and
+a browser's windows about 26 s after (12 tries of a second, doubled by its login boost, then
+2 s), to the screen spots it kept, and a move that is neither KWin's pull nor a hand was adopted:
+the login's spot was lost. That is read from the script's code; the journal agrees without
+proving it (with Perf on it shows Brave moved by something at 15:54:28, 26 s after it appeared, and
+put back only because the move looked like a pull, but Zed moved at the same moment and the script
+had no spot for Zed, so a focus flip's configure is as likely). Fixed: a window put back is held
+for 45 s (`Logic.holdStep`, `classifyFrame`'s "hold"), until the user takes it; floats write no
+record; a record's `t` is refreshed as its window closes; the trim drops repeats
+(`Logic.spotSame`: the owner's Brave had seven popup records of eight); one journal line per login
+(`kwin-canvas spots:`) and `doctor`'s `spots` line. Verified: `make unit` (logic 422: `holdStep`,
+`spotSame`, the trim's repeats; cli 210: the doctor line), `make lint`. Not verified yet: the
+nest (`231`'s new hold checks; a game was running), and live.
+
 **A resize in the hold smeared the blur (2026-12-02).** The owner: "resizing windows while
 holding mb4 makes the background transparent glitch incorrect geometry". The owner's Better Blur
 DX blurs every window but tandem (`BlurNonMatching`), so in the canvas every window sits on a

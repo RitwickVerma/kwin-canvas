@@ -392,6 +392,21 @@ has "qml: the advice holds for a stale session and a bug alike" "a relogin onto 
 lacks "qml: no blind reinstall advice" "half built"
 JOURNAL="$T/journal-decor" doctor
 has "qml: the decoration's error is named as the decoration's, not the effect's" "FAIL  qml        1 distinct QML errors from the canvas since boot, the first: decoration main.qml:32:1: QML Decoration"
+
+# ---- the spot book's login line: doctor ----
+cat > "$T/journal-spots" <<'EOF'
+kwin-canvas spots: a login put back 2 windows, held 0 moves by another restorer, book 30 spots
+kwin-canvas spots: a login put back 4 windows, held 3 moves by another restorer (brave-browser 2, dev.zed.Zed 1), book 41 spots
+EOF
+doctor
+has "spots: no line since boot is said, not counted" "INFO  spots      no login summary since boot"
+JOURNAL="$T/journal-spots" doctor
+has "spots: the last login's line, held moves an OK" "OK    spots      a login put back 4 windows, held 3 moves by another restorer (brave-browser 2, dev.zed.Zed 1), book 41 spots"
+lacks "spots: only the last login" "put back 2 windows"
+write_kwinrc "RestoreSpots=false"
+JOURNAL="$T/journal-spots" doctor
+has "spots: RestoreSpots off is said" "INFO  spots      RestoreSpots is off"
+write_kwinrc
 ck() { out=$(env PATH="$T/bin:$PATH" DOCTOR_PLUGIN_DIR="$PLUG" DOCTOR_KWIN_VERSION="${KWV:-6.8.0}" DOCTOR_JOURNAL_FILE="$1" bash "$CLI" check "${@:2}" 2>&1); rc=$?; }
 ck "$T/journal-none"
 exit_is "check: plugin matches and no QML error exits 0" 0

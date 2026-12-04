@@ -437,10 +437,34 @@ function spotMatch(recs, cand, taken) {
     return best;
 }
 
+// The hold on a window the book put back at a login, for one frame change the canvas did not write.
+// Another restorer runs after the canvas's: Remember Window Positions moves a window once more a
+// second after it appears, and a browser's windows about 26 s after (its login boost: 24 tries of a
+// second), each to the screen spot it kept as the app closed, which on the plane is elsewhere. The
+// move is neither KWin's rule nor a hand, so it was adopted and the login's spot lost. hold:
+// { until (ms), n (put-backs so far) } or null; was, now: the frames; t: ms; cap: the put-backs
+// before it gives way (a rule that forces a place never stops). A resize in place is the app's own.
+// Returns { hold: the hold to keep, null once it is over; put: whether to put the window back }.
+function holdStep(hold, was, now, t, cap) {
+    if (!hold || !was || !now || t > hold.until) return { hold: null, put: false };
+    if (Math.abs(now.x - was.x) < 1 && Math.abs(now.y - was.y) < 1) return { hold: hold, put: false };
+    if (hold.n >= cap) return { hold: null, put: false };
+    return { hold: { until: hold.until, n: hold.n + 1 }, put: true };
+}
+
+// Whether two records say the same thing: the same caption, size (within 8 px) and activity, at
+// the same spot (within 32 px). A sign-in popup shown twice, or a window closed where an open one of
+// the same kind stands.
+function spotSame(p, q) {
+    return !!p && !!q && p.c === q.c && p.a === q.a && Math.abs(p.w - q.w) <= 8 && Math.abs(p.h - q.h) <= 8
+        && Math.abs(p.x - q.x) <= 32 && Math.abs(p.y - q.y) <= 32;
+}
+
 // The book cut to its bounds, as a new book holding the same record objects (the windows that own
 // them keep writing into them). Per app, the owned records (windows open now) are all kept and the
-// rest by recency up to perApp in all; past maxApps apps, the apps with no window open and the
-// oldest last change go first.
+// rest by recency up to perApp in all, less those that repeat a newer or an owned one (spotSame):
+// a browser's popups, each a record of its own, had pushed its main window's record out of the
+// eight. Past maxApps apps, the apps with no window open and the oldest last change go first.
 function spotTrim(book, owned, perApp, maxApps) {
     const own = owned || [];
     const newest = function (list) { let t = 0; for (let i = 0; i < list.length; ++i) t = Math.max(t, Number(list[i].t) || 0); return t; };
@@ -450,8 +474,14 @@ function spotTrim(book, owned, perApp, maxApps) {
     for (let k = 0; k < keys.length; ++k) {
         const list = (book[keys[k]] || []).filter(function (r) { return r && Number.isFinite(r.x) && Number.isFinite(r.y); });
         const mine = list.filter(function (r) { return own.indexOf(r) >= 0; });
-        const rest = list.filter(function (r) { return own.indexOf(r) < 0; })
-            .sort(function (p, q) { return (Number(q.t) || 0) - (Number(p.t) || 0); });
+        const rest = [];
+        list.filter(function (r) { return own.indexOf(r) < 0; })
+            .sort(function (p, q) { return (Number(q.t) || 0) - (Number(p.t) || 0); })
+            .forEach(function (r) {
+                const seen = mine.concat(rest);
+                for (let i = 0; i < seen.length; ++i) if (spotSame(seen[i], r)) return;
+                rest.push(r);
+            });
         const out = mine.concat(rest.slice(0, Math.max(0, perApp - mine.length)));
         if (!out.length) continue;
         kept[keys[k]] = out;

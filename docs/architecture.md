@@ -1506,6 +1506,32 @@ left: the layout comes back around it. A starting app's spot comes before its ho
 put back is not then centred by `NewWindowsInView`. The canvas open at the start, a maximized or
 tiled window and a float are left as they open.
 
+**Held there.** Another restorer runs after the canvas's. Remember Window Positions moves a
+one-window app's window once more a second after it appears (a backup try, its `restoreTimer` at
+1000 ms; the canvas's restore runs at 900 ms), and
+a browser's windows about 26 s after (its "perfect list" apps get 12 tries of a second, doubled by
+its login boost, then a fallback 2 s later), each to the screen spot it kept as the app last
+closed. On the plane that is somewhere else, and the move is neither a hand nor KWin's rule, so
+`classifyFrame` adopted it and the login's layout came apart again (the owner, 2026-12-03:
+"the window position remember is thoroughly broken"; the session before had ended in a hard reset,
+so the script's spots were older still). A window put back is held for `spotHoldMs` (45 s):
+`Logic.holdStep` puts back any move of its place the canvas did not write, onto the screen or off
+it, with a new size too (the size is the app's), up to `spotHoldCap` (6) times, so a rule that
+forces a place still wins. A hand on the window or a state KWin keeps (maximized, tiled,
+fullscreen, minimized) is the user taking it, and ends the hold. `state` counts the held moves
+(`held=`), and once the holds are over (`spotLoginMs` + `spotHoldMs` after the effect loads) the
+effect writes one journal line whatever the Perf knob, "kwin-canvas spots: a login put back N
+windows, held M moves by another restorer (app M), book K spots", which `doctor`'s `spots` line
+repeats.
+
+**What the book keeps.** A float (`onAllDesktops`) writes no record: it rides the screen and is
+never put back, so its record could only stand in for another of the app's windows at a spot that
+was never theirs. A record's `t` is when its window was last seen, as it closes too, moved or not:
+a window that stood still all day kept its morning `t`, and the trim took it for the app's oldest
+record. And the trim drops a record that repeats a newer or an owned one (`Logic.spotSame`: the
+same caption, size and activity within 32 px): the owner's Brave held eight records of which seven
+were popups, two sign-in windows at one spot among them.
+
 After the login, an app opened again opens where KDE places it, in front of the hand that asked for
 it, and its home and `NewWindowsInView` apply as to any new window. The first build put a restarted
 app's window back at any time and slid the desk after it when it was off the screen; on
@@ -1523,11 +1549,13 @@ and after the canvas closes when it opened in between).
 
 `RestoreSpots` (on) turns the putting back and the writing off; the nest seeds it off, as it does the
 motion knobs, so a scenario never finds windows where an earlier one left them. `state` reports
-`spots=` (records held), `restored=` (windows put back this session) and `restoring=` (1 while a
+`spots=` (records held), `restored=` (windows put back this session), `held=` (their moves put back) and `restoring=` (1 while a
 login's apps may be put back). Scenario `231`: a parked window's spot in the book, the effect
 reloaded as at a login (the camera as the closed desk left it, the window put back and not flown
-to), a running app's second window left alone, a dialog given no spot, the knob off, and once the
-login is over an app opened again on the screen, not at its spot, with the desk where it was.
+to), the window held there against a script's moves (off the screen to off it, onto it, three
+running, and with a new size) and let go once it was maximized and back, a running app's second
+window left alone, a dialog given no spot, the knob off, once the login is over an app opened again
+on the screen, not at its spot, with the desk where it was, and the login's journal line.
 
 ## Next
 

@@ -8,6 +8,16 @@ float, dodge and snap; two monitors share one plane; a panel decor, a map widget
 decoration come with it; and `kwin-canvas doctor` and `setup` keep the install and KDE's settings
 honest. The lines below are the detail, newest first.
 
+- Windows a login puts back stay put. A script that restores window positions too (Remember
+  Window Positions) runs after the canvas: it moves a window once more a second after it appears,
+  and a browser's windows about 26 s later, to the screen spots it kept when the app last closed,
+  which on the plane are somewhere else, and the canvas took those moves for the windows' own.
+  A window the login put back is now held at its spot for 45 s, until you move, maximize, tile or
+  minimize it. The spot book keeps better records too: a float (a picture-in-picture) leaves
+  none, a popup shown again at the same spot (a sign-in window) is one record, not one per time,
+  and a window's record counts as fresh when it closes, so a window that stood still all day is
+  no longer the first pushed out by its app's popups. After each login the journal gets one line
+  of what came back and what was held, and `kwin-canvas doctor` shows it.
 - Resizing a window in the canvas no longer smears its blur over its neighbours. With a blur
   effect on (Better Blur DX blurring every window, say), a window resized while the canvas was
   up (a grip dragged in the MB4 hold, an app resizing itself) had its blurred-wallpaper patch

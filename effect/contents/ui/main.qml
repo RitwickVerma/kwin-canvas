@@ -2062,14 +2062,24 @@ KWin.SceneEffect {
         revertLog[w.internalId] = step.chain;
         return step.allow;
     }
-    // "adopt", "revert" (KWin's rule) or "echo" (a configure from before the canvas's own write,
-    // setReal) for a frame that went from `was` to `now`. Both of the last are put back.
+    // "adopt", "hold" (a login's window the book put back, moved by another restorer), "revert"
+    // (KWin's rule) or "echo" (a configure from before the canvas's own write, setReal) for a frame
+    // that went from `was` to `now`. All but the first are put back.
     function classifyFrame(w, was, now) {
-        if (!was || !isPlaneWindow(w)) return "adopt";
+        if (!was) return "adopt";
+        const t = Date.now(), id = w.internalId;
+        // A hand on the window or a state KWin keeps (maximized, tiled, fullscreen, minimized):
+        // the window is the user's again, and a login's hold on it is over.
+        if (!isPlaneWindow(w)) { delete spotHolds[id]; return "adopt"; }
+        if (spotHolds[id]) {
+            const h = Logic.holdStep(spotHolds[id], was, now, t, spotHoldCap);
+            if (h.hold) spotHolds[id] = h.hold; else delete spotHolds[id];
+            if (h.put) { noteHeld(w); return "hold"; }
+        }
         // An echo is a configure a focus change sent, committed late: so only a move that
         // follows a focus flip of this window since the canvas's write, and not one right
         // after the hand let go of it (a tiler writing where the hand dropped it).
-        const t = Date.now(), id = w.internalId, rec = leftSpots[id];
+        const rec = leftSpots[id];
         if (rec && (focusFlipAt[id] || 0) > rec.last - echoMs && (focusFlipAt[id] || 0) >= firstSpotAt(rec)
             && t - (handAt[id] || 0) > 300 && Logic.isEcho(rec, was, now, t, echoMs)) return mayRevert(w) ? "echo" : "adopt";
         if (!Logic.isPull(was, now, screenRects, layoutBefore)) return "adopt";
@@ -2084,7 +2094,8 @@ KWin.SceneEffect {
             + " dx=" + Math.round(g.x - was.x) + " dy=" + Math.round(g.y - was.y)
             + " why=" + (why || "revert")
             + " open=" + (visible ? 1 : 0) + " quiet=" + (quiet ? 1 : 0) + " " + perfSince());
-        dbg("revert", w.caption + " moved by something else from (" + Math.round(was.x) + "," + Math.round(was.y) + ") to (" + Math.round(g.x) + "," + Math.round(g.y) + "): put back" + (why === "echo" ? " (a configure from before the canvas's write)" : ""));
+        dbg("revert", w.caption + " moved by something else from (" + Math.round(was.x) + "," + Math.round(was.y) + ") to (" + Math.round(g.x) + "," + Math.round(g.y) + "): put back"
+            + (why === "echo" ? " (a configure from before the canvas's write)" : why === "hold" ? " (held where the login's spot book put it)" : ""));
         setReal(w, Qt.rect(was.x, was.y, g.width, g.height));
     }
     // A move the canvas adopted, for the Perf lines: every one changes the window's plane
@@ -6935,17 +6946,46 @@ KWin.SceneEffect {
     // it: putting it back where it was days ago, the desk sliding after it, read as a window
     // opening at a random place (2026-11-19: a widget's settings dialog, an app of one window,
     // took the desk 2615 px away). RestoreSpots turns it off.
+    //
+    // A window put back is held there for spotHoldMs (Logic.holdStep): another restorer that runs
+    // after the canvas (Remember Window Positions, a second later and a browser's ~26 s later) moved
+    // it to the screen spot it kept, and the move was adopted, so the login's layout came apart again
+    // (2026-12-03). The hand, or a state KWin keeps, ends the hold.
     property var spotBook: ({})
     property var spotOwner: ({})      // internalId -> the record that window writes
     property var spotPending: ({})    // internalId -> { start } for a new window until its restore runs
+    property var spotHolds: ({})      // internalId -> { until, n } for a window put back, while held
     property var appStartAt: ({})     // app key -> when its latest start began
     property string spotsWritten: ""
     property int spotsRestored: 0     // windows put back this session, for the state line
+    property int spotsHeld: 0         // moves of a held window put back this session
+    property var spotsHeldBy: ({})    // app key -> those moves, for the login's journal line
     property real loadedAt: 0
     readonly property int spotStartMs: 15000
     // A login's apps came back 7 to 84 s after KWin started on the owner's last four logins.
     readonly property int spotLoginMs: 90000
+    // Remember Window Positions' last try at a login is ~26 s after a browser's window appears.
+    readonly property int spotHoldMs: 45000
+    readonly property int spotHoldCap: 6
     function restoring() { return loadedAt > 0 && Date.now() - loadedAt <= spotLoginMs; }
+    function noteHeld(w) {
+        spotsHeld++;
+        const k = appKey(w) || "?";
+        spotsHeldBy[k] = (spotsHeldBy[k] || 0) + 1;
+    }
+    // One line at the end of a login's putting back, whatever the Perf knob: what came back and what
+    // was held, so a report of windows in the wrong place starts from the journal (doctor reads it).
+    Timer {
+        id: spotSummaryTimer
+        interval: effect.spotLoginMs + effect.spotHoldMs
+        onTriggered: effect.spotSummary()
+    }
+    function spotSummary() {
+        if (configuration.RestoreSpots === false) return;
+        const by = Object.keys(spotsHeldBy).map(function (k) { return k + " " + spotsHeldBy[k]; }).join(", ");
+        console.log("kwin-canvas spots: a login put back " + spotsRestored + " windows, held " + spotsHeld
+            + " moves by another restorer" + (by ? " (" + by + ")" : "") + ", book " + spotCount() + " spots");
+    }
     function loadSpots() {
         let b = {};
         try { b = JSON.parse(configuration.WindowSpots || "{}") || {}; } catch (err) { b = {}; }
@@ -6985,7 +7025,10 @@ KWin.SceneEffect {
     // to that spot); not one a hand holds, nor a state KWin keeps in screen coordinates. A closing
     // window is read once more as it goes, deleted or not.
     function spotWorthy(w, closing) {
-        if (!spotKindOf(w) || w.skipTaskbar || !appKey(w)) return false;
+        // A float rides the screen and is never put back (restoreSpot), so its record could only
+        // stand in for another of the app's windows, at a spot that was never theirs (a browser's
+        // picture-in-picture). Read as the flag, not windowPinned: a closing window is deleted.
+        if (!spotKindOf(w) || w.skipTaskbar || w.onAllDesktops || !appKey(w)) return false;
         if (!closing && (w.deleted || !w.managed)) return false;
         if (w.desktopWindow || w.dock || w.popupWindow || w.specialWindow) return false;
         return !(w.move || w.resize || w.fullScreen || w.maximizedHorizontally || w.maximizedVertically || w.tile);
@@ -7003,7 +7046,9 @@ KWin.SceneEffect {
         if (!rec || list.indexOf(rec) < 0) { rec = { t: 0 }; list.push(rec); spotOwner[w.internalId] = rec; }
         const n = { c: String(w.caption || "").slice(0, 120), x: Math.round(p.x), y: Math.round(p.y),
                     w: Math.round(g.width), h: Math.round(g.height), a: activityOf(w) };
-        if (rec.c !== n.c || rec.x !== n.x || rec.y !== n.y || rec.w !== n.w || rec.h !== n.h || rec.a !== n.a) {
+        // t is when the window was last seen: as it closes too, moved or not. A window that stood
+        // still all day kept the morning's t, and the trim took it for the oldest of the app's.
+        if (closing || rec.c !== n.c || rec.x !== n.x || rec.y !== n.y || rec.w !== n.w || rec.h !== n.h || rec.a !== n.a) {
             Object.assign(rec, n);
             rec.t = Date.now();
         }
@@ -7036,6 +7081,7 @@ KWin.SceneEffect {
     function spotRelease(w) {
         const id = w.internalId;
         delete spotPending[id];
+        delete spotHolds[id];
         // A menu or a tooltip closing writes nothing.
         if (configuration.RestoreSpots === false || !spotWorthy(w, true)) { delete spotOwner[id]; return; }
         spotNote(w, true);
@@ -7058,6 +7104,7 @@ KWin.SceneEffect {
         const pj = projectEntry({ x: rec.x, y: rec.y, width: g.width, height: g.height, out: null }, a);
         dbg("newwindow", w.caption + " goes back to its spot (" + rec.x + "," + rec.y + ")");
         setReal(w, Qt.rect(Math.round(pj.x), Math.round(pj.y), g.width, g.height));
+        spotHolds[w.internalId] = { until: Date.now() + spotHoldMs, n: 0 };
         spotsRestored++;
         return true;
     }
@@ -7603,6 +7650,7 @@ KWin.SceneEffect {
             + " snaps=" + snapCatches
             + " throw=" + (lastThrow ? Math.round(lastThrow.dx) + "," + Math.round(lastThrow.dy) : "-")
             + " bookmarks=" + Object.keys(bookmarks).length + " spots=" + spotCount() + " restored=" + spotsRestored + " restoring=" + (restoring() ? 1 : 0)
+            + " held=" + spotsHeld
             + " game=" + (gameMode ? 1 : 0)
             + " safe=" + (safeMode ? 1 : 0)
             + " cached=" + (viewCached ? 1 : 0)
@@ -7708,6 +7756,7 @@ KWin.SceneEffect {
         loadAppHomes();
         loadSpots();
         loadedAt = Date.now();
+        spotSummaryTimer.start();
         loadBookmarks();
         layoutBefore = outputRects();
         watchAllWindows();
