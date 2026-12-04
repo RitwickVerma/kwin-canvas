@@ -44,6 +44,39 @@ and back to where it began, the dock approach, and a wallpaper that is not a pic
 to 12% (all on the compositor's main thread). The idle bob was the one decorative
 cost, 21% of a core zoomed out, and is gone.
 
+**A bug-fix drive (2026-12-03).** The owner: "I think there are many bugs still and you need a
+bugfix drive". The live journal of this boot and the three before had no QML or JS error from the
+effect, so five read-only reviews went over the code by part (the frame authority and the spot
+book; the camera, slides and outputs; the interactions in main.qml; ui.qml, the satellites and the
+map plugin; the pass-through plugin and the CLI), about forty findings, each checked against the
+code before a fix. Fixed: the switcher in game mode (Alt+Tab, bound over KWin's, did nothing over
+a game or a fullscreen video, the owner's setup exactly); `isPlaneWindow` and `spotWorthy` read
+KDecoration's `maximizedHorizontally`/`Vertically`, undefined on a KWin 6 window (checked in
+`/usr/include/kwin/window.h`), so maximized windows were free ones there and the hold of the commit
+before could not end on a maximize; the hold yields to a maximize's geometry, an output rescue and
+a FollowActivation-off activation (`Logic.holdYields`); `fullScreenChanged` watched; the load order
+(windows were watched before `ViewX` was read; the owner's view is (-24041, 2293)); `endSlide`
+twice within its 32 ms hold; slides refused in a grasp and in a farewell, and a hand's action in the
+farewell takes the close first (`takeFarewell`); the commit's camera on the activity it enters; a
+closed activity switch saves the view; separate cameras' enter and fit on the camera's monitor and
+their parked spots in the restore paths; `settle()` while the pass-through is live; a drag whose
+delegate is rebuilt ends (`dropGesture`); the edge drag re-finds the held entry; arrange's order
+per mode; search hits follow the entries; chips, menu labels, the replica desk and a corner
+texture follow their counters; the switcher card, toast and hint clear a bottom toolbar; the
+switcher's reverse pick (`Logic.switcherIndex`) and `skipSwitcher`; the ground written only to
+desktops wearing it; the Canvas Map's keep-above tick; and in the plugin a CSD move's release taken
+before the chrome and idle checks, `m_grabGround` cleared with the hold, the hover left on a new
+window, the surface transformation refreshed on a same-surface motion, and the state line built in
+one `arg()` pass. In the CLI `doctor_session` reads system installs and `setup` reconfigures the
+effect. Verified so far: `make unit` (logic 440 with `holdYields` and `switcherIndex`, cli 210),
+`make lint`, `make plugin` builds. Not verified yet: the nest (a game is on the GPU), the live
+session, and the plugin installed (root's copy, `make plugin-install-system`). Left open, from the
+reviews: the plugin dismissing an app popup on an outside press (the popup filter comes after the
+effects' filter), the late `setActive(false)` leave, a CSD drag's position at a zoom other than 1,
+the camera publish on an activity switch while open, persisting non-current activities' targets
+across sessions (only the current camera is saved), and a live delegate rebuild on every count
+change (the drag now ends cleanly instead of being kept).
+
 **A login's windows held at their spots (2026-12-03).** The owner: "The window position remember
 is thoroughly broken why do I get windows which I closed already still open when I reboot". Two
 causes, read from the live session's files and journal without driving it. The windows that

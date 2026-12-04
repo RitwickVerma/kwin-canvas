@@ -1,9 +1,14 @@
 # SPDX-FileCopyrightText: 2026 Ritwick Verma <verma1997@gmail.com>
 # SPDX-License-Identifier: GPL-2.0-or-later
 # shellcheck source=../tests/lib.sh
-scenario_desc="game mode: while a fullscreen window has the focus and the canvas is closed, the canvas stands aside - a corner push does not open it, and the plugin stops taking the canvas's hold buttons - and all of it comes back when the fullscreen window leaves; FullscreenPause off keeps the canvas as it was"
+scenario_desc="game mode: while a fullscreen window has the focus and the canvas is closed, the canvas stands aside - a corner push does not open it, the plugin stops taking the canvas's hold buttons, and Alt+Tab still flips to another window without opening it - and all of it comes back when the fullscreen window leaves; FullscreenPause off keeps the canvas as it was"
 
 game() { c state >/dev/null; grep -o ' game=[01]' <<<"$(head -1 <<<"$LAST_STATE")" | cut -d= -f2; }
+appname() { sed 's/ canvas=.*//; s/.* — //'; }
+focused() {
+    kwinjs 'var a = workspace.activeWindow; print("GMACT " + (a ? String(a.caption) : "-"));' 0.3
+    grep -a "GMACT " "$STATE/kwin.log" | tail -1 | sed 's/.*GMACT //' | appname
+}
 pt_hold() { nq org.kde.KWin /KWinCanvas org.kde.kwin.canvas.Passthrough.state 2>/dev/null | grep -o 'hold=[0-9]*' | cut -d= -f2; }
 
 run_scenario() {
@@ -24,6 +29,17 @@ run_scenario() {
     if have_input; then
         push_border 7; sleep 0.8; c state
         assert_eq "a corner push does not open the canvas over the game" "$(sget visible)" false
+    fi
+    # The canvas stands aside, but Alt+Tab (bound over KWin's own) still switches: a tap leaves
+    # the game for the window used before it, with no scene over the game.
+    if have_input && [ "$plugin" = 1 ]; then
+        printf 'key leftalt down\nkey tab\nkey leftalt up\n' | input; sleep 0.8
+        local now; now=$(focused)
+        assert_true "Alt+Tab in a game flips to another window ($now)" -n "$now" -a "$now" != - -a "$now" != KCalc
+        c state >/dev/null
+        assert_eq "and opens no canvas over the game" "$(sget visible)" false
+        c "activate KCalc"; sleep 0.5
+        assert_eq "back on the game, game mode again" "$(game)" 1
     fi
 
     c "fullscreen KCalc off"; sleep 0.8

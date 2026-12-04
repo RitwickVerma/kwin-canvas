@@ -286,6 +286,9 @@ KWin.SceneEffect {
     }
     onCanvasHoldChanged: {
         if (canvasHold) {
+            // A farewell's close is taken first: a hold in it grasped the overworld the close then
+            // cut away under the hand.
+            takeFarewell();
             // A slide in flight, or holding its last paint, lands and closes first: the hold is a
             // grasp of its own, not a grasp of the open overworld.
             if (visible && quiet && !grasp) { finishSlide(); takeSlideClose(); }
@@ -891,13 +894,15 @@ KWin.SceneEffect {
         dropPassthrough();
         searchUpdate();
     }
-    function searchUpdate() {
+    function searchUpdate(keepCamera) {
         const items = [];
         for (let i = entries.length - 1; i >= 0; --i) {
             const w = entries[i].window;
             items.push({ id: w.internalId, text: String(w.caption) + " " + String(w.resourceClass || "") + " " + String(w.desktopFileName || "") });
         }
         const hits = Logic.searchFilter(items, searchText);
+        // Read again under the hand (keepCamera): the hit it had stepped to stays the pick.
+        if (keepCamera) { const was = searchHits[searchIndex], k = hits.indexOf(was); if (k >= 0) searchIndex = k; }
         const set = {};
         for (let i = 0; i < hits.length; ++i) set[hits[i]] = true;
         searchHits = hits;
@@ -905,7 +910,7 @@ KWin.SceneEffect {
         if (hits.length === 0) { searchIndex = 0; clearSelection(); return; }
         searchIndex = ((searchIndex % hits.length) + hits.length) % hits.length;
         selectOnly(entryById(hits[searchIndex]));
-        searchFit();
+        if (!keepCamera) searchFit();
     }
     // The camera fits the matches (at most 1:1), so a lone match comes to the middle.
     function searchFit() {
@@ -1898,6 +1903,12 @@ KWin.SceneEffect {
             for (const id in d) effect.trackFree(d[id]);
         }
     }
+    // A state KWin keeps flipped either way: the window is the user's again (a login's hold on it
+    // is over), and back to free it goes to its plane spot.
+    function stateFlipped(w) {
+        if (w) delete spotHolds[w.internalId];
+        noteReturnedFree(w);
+    }
     function noteReturnedFree(w) {
         if (!w || w.deleted || !windowFree(w)) return;
         const id = w.internalId, r = planeRestore[id];
@@ -1915,6 +1926,7 @@ KWin.SceneEffect {
             const g = w.frameGeometry;
             const pj = projectEntry({ x: r.x, y: r.y, width: g.width, height: g.height, out: null }, activityOf(w));
             const fx = Math.round(pj.x), fy = Math.round(pj.y);
+            noteParked(w, pj, r.x, r.y);
             if (Math.abs(g.x - fx) >= 1 || Math.abs(g.y - fy) >= 1) {
                 dbg("restore", "back to the plane: " + Math.round(g.x) + "," + Math.round(g.y) + " -> " + fx + "," + fy);
                 setReal(w, Qt.rect(fx, fy, g.width, g.height));
@@ -1938,8 +1950,11 @@ KWin.SceneEffect {
         trackFree(w);
         w.frameGeometryChanged.connect(function (old) { effect.frameChanged(w, old); });
         w.desktopsChanged.connect(function () { effect.noteDesktopsChanged(w); });
-        w.maximizedChanged.connect(function () { effect.noteReturnedFree(w); effect.noteFocusedReshaped(w); });
-        w.tileChanged.connect(function () { effect.noteReturnedFree(w); effect.noteFocusedReshaped(w); });
+        w.maximizedChanged.connect(function () { effect.stateFlipped(w); effect.noteFocusedReshaped(w); });
+        w.tileChanged.connect(function () { effect.stateFlipped(w); effect.noteFocusedReshaped(w); });
+        // Fullscreen is the third state with a restore rectangle in screen coordinates: a video
+        // left fullscreen after a slide came back at its old screen spot, off its plane spot.
+        w.fullScreenChanged.connect(function () { effect.stateFlipped(w); });
         // The focused window moved or resized by the hand: a float may now be in its way.
         w.interactiveMoveResizeFinished.connect(function () { effect.handAt[w.internalId] = Date.now(); effect.noteFocusedReshaped(w); });
     }
@@ -2049,7 +2064,9 @@ KWin.SceneEffect {
         if (!w || w.deleted || !w.managed) return false;
         if (w.desktopWindow || w.dock || w.popupWindow || w.specialWindow) return false;
         if (w.move || w.resize || w.fullScreen || w.minimized) return false;
-        return !(w.maximizedHorizontally || w.maximizedVertically || w.tile);
+        // maximizeMode, the one flag KWin 6 has (maximizedHorizontally and -Vertically are
+        // KDecoration's names, undefined on a KWin window: a maximized window read as free).
+        return !(w.maximizeMode || w.tile);
     }
     // A fight is a window that moves again right after the canvas put it back, which is what a rule or
     // a script forcing a place does and what KWin's rule, applied once per look, does not. Each revert
@@ -2071,10 +2088,27 @@ KWin.SceneEffect {
         // A hand on the window or a state KWin keeps (maximized, tiled, fullscreen, minimized):
         // the window is the user's again, and a login's hold on it is over.
         if (!isPlaneWindow(w)) { delete spotHolds[id]; return "adopt"; }
+        // With following the activation turned off, KDE brings the activated window in (a pull):
+        // leave it. A plain move of the active window is not that (a restorer's, at a login).
+        const broughtIn = configuration.FollowActivation === false && w === KWin.Workspace.activeWindow
+            && Logic.isPull(was, now, screenRects, layoutBefore);
         if (spotHolds[id]) {
-            const h = Logic.holdStep(spotHolds[id], was, now, t, spotHoldCap);
-            if (h.hold) spotHolds[id] = h.hold; else delete spotHolds[id];
-            if (h.put) { noteHeld(w); return "hold"; }
+            // What ends a hold rather than meeting it: the activation above, KWin rescuing the
+            // window from a monitor that went, and a maximize, whose geometry KWin applies before
+            // it flips the flag (a hold put the maximized size back at the held spot).
+            const a = KWin.Workspace.clientArea(KWin.Workspace.MaximizeArea, w);
+            if (broughtIn || Logic.holdYields(was, now, screenRects, layoutBefore, [{ x: a.x, y: a.y, width: a.width, height: a.height }])) {
+                delete spotHolds[id];
+            } else {
+                const h = Logic.holdStep(spotHolds[id], was, now, t, spotHoldCap);
+                if (h.hold) spotHolds[id] = h.hold; else delete spotHolds[id];
+                if (h.put) {
+                    // A pull is KWin's, put back as it always was; only a plain move is counted as
+                    // another restorer's in the login's line.
+                    if (!Logic.isPull(was, now, screenRects, layoutBefore)) noteHeld(w);
+                    return "hold";
+                }
+            }
         }
         // An echo is a configure a focus change sent, committed late: so only a move that
         // follows a focus flip of this window since the canvas's write, and not one right
@@ -2083,8 +2117,7 @@ KWin.SceneEffect {
         if (rec && (focusFlipAt[id] || 0) > rec.last - echoMs && (focusFlipAt[id] || 0) >= firstSpotAt(rec)
             && t - (handAt[id] || 0) > 300 && Logic.isEcho(rec, was, now, t, echoMs)) return mayRevert(w) ? "echo" : "adopt";
         if (!Logic.isPull(was, now, screenRects, layoutBefore)) return "adopt";
-        // With following the activation turned off, KDE brings the activated window in: leave it.
-        if (configuration.FollowActivation === false && w === KWin.Workspace.activeWindow) return "adopt";
+        if (broughtIn) return "adopt";
         return mayRevert(w) ? "revert" : "adopt";
     }
     function revertFrame(w, was, why) {
@@ -2812,6 +2845,13 @@ KWin.SceneEffect {
     // rigid translation. Separate: relative to the owner's frame; a window in no frame
     // whose real spot would land on some monitor is parked beyond every monitor, on the
     // side it lies on, so it shows nowhere (its plane spot is kept in `parked`).
+    // With separate cameras a write at a plane spot that lands in no frame keeps that spot (parked),
+    // or the next read of the window takes its real spot through the nearest frame instead.
+    function noteParked(w, pj, x, y) {
+        if (!separate) return;
+        if (pj.parked) parked[w.internalId] = { x: x, y: y, rx: Math.round(pj.x), ry: Math.round(pj.y) };
+        else delete parked[w.internalId];
+    }
     function projectEntry(e, a) {
         if (!separate) { const t = targetOf(a); return { x: e.x - t.x, y: e.y - t.y, out: null, parked: false }; }
         const S = ownerOnPlane(a, e);
@@ -3097,12 +3137,16 @@ KWin.SceneEffect {
             else if (syncEntry(e)) changed = true;
             list.push(e);
         }
+        const came = list.length !== entries.length || list.some(function (e) { return !byId[e.window.internalId]; });
         if (list.length !== entries.length) changed = true;
         else for (let i = 0; i < list.length; ++i) if (list[i] !== entries[i]) changed = true;
         if (changed) {
             entries = list;
             revision++;
         }
+        // A window came or went under a search: the hits are read again (the best hit closed and
+        // Enter focused nothing; a new match stayed dimmed), the camera left where it is.
+        if (came && searchActive) searchUpdate(true);
         refreshAppPopups();
     }
 
@@ -3276,6 +3320,7 @@ KWin.SceneEffect {
     function endSwitcher() {
         switcherActive = false;
         switcherPending = false;
+        switcherHidden = false;
         switcherCluster = false;
         switcherModMask = 0;
         chordBlind = false;
@@ -3325,7 +3370,9 @@ KWin.SceneEffect {
         const list = [];
         const rank = {};
         for (let i = 0; i < stack.length; ++i) {
-            if (!isCanvasWindow(stack[i])) continue;
+            // A window that asks to be left out of the task switcher (a helper, an overlay) is
+            // left out of this one too.
+            if (!isCanvasWindow(stack[i]) || stack[i].skipSwitcher) continue;
             list.push(stack[i]);
             rank[String(stack[i].internalId)] = i;
         }
@@ -3353,14 +3400,14 @@ KWin.SceneEffect {
     function switcherPickWindow() {
         const pool = switcherPool.filter(function (w) { return w && !w.deleted; });
         if (pool.length === 0) return null;
-        const base = pool[0] === KWin.Workspace.activeWindow ? 0 : -1;
-        const n = pool.length;
-        return pool[(((base + switcherSteps) % n) + n) % n];
+        return pool[Logic.switcherIndex(pool.length, pool[0] === KWin.Workspace.activeWindow, switcherSteps)];
     }
     // The modifier mask the open chord holds (its modifiers less Shift, so Shift+Tab does not count
     // as letting go), and whether the release can be seen at all.
     property int switcherModMask: 0
     property bool chordBlind: false
+    // A chord held in game mode: it steps among the windows and flips at the release, never shown.
+    property bool switcherHidden: false
     function modMaskOf(spec) {
         let m = 0;
         const parts = String(spec || "").split("+");
@@ -3395,9 +3442,14 @@ KWin.SceneEffect {
             const now = Date.now(), gap = now - lastSwitchAt;
             lastSwitchAt = now;
             if (gap < 150) return;
-            switcherSteps += dir; showSwitcher(); return;
+            switcherSteps += dir;
+            // A game's chord only steps: the release flips to the pick, and no scene shows.
+            if (!switcherHidden) showSwitcher();
+            return;
         }
-        if (canvasHold || closing || gameMode || safeMode) return;
+        // A farewell is no refusal: landQuiet below takes its close, and the chord starts from
+        // the closed desk (an Alt+Tab within 170 ms of the last one's enter was lost).
+        if (canvasHold || safeMode) return;
         if (searchActive) searchEnd();
         landQuiet();
         switcherFromChord = true;
@@ -3410,6 +3462,23 @@ KWin.SceneEffect {
         // The press itself shuts the repeat gate: a Tab held down repeats into it from here.
         lastSwitchAt = Date.now();
         if (switcherPool.length < 2 && !canvasOpen) { switcherModMask = 0; return; }
+        // A game has the focus (game mode): the canvas stays aside, but the chord is still the
+        // task switcher - Alt+Tab bound over KWin's own did nothing at all in a fullscreen video
+        // or a game. Its steps land on the windows used before, at the release, with no scene
+        // over the game; with no release to see (no plugin), it flips at once.
+        if (gameMode) {
+            if (chordBlind) {
+                const w = switcherPickWindow();
+                endSwitcher();
+                dbg("switcher", "game: flip to " + (w ? w.caption : "nothing"));
+                if (w) focusAndFly(w);
+                return;
+            }
+            switcherHidden = true;
+            switcherPending = true;
+            dbg("switcher", "chord down in a game: " + switcherPool.length + " windows, no scene");
+            return;
+        }
         dbg("switcher", "chord down: " + switcherPool.length + " windows, " + (cluster ? "cluster" : "plane") + (chordBlind ? ", blind" : ""));
         switcherPending = true;
         // The open canvas has nothing to flip past: the switcher shows at once.
@@ -3466,7 +3535,7 @@ KWin.SceneEffect {
     function goChordBlind() {
         if (switcherModMask === 0 || chordBlind) return;
         chordBlind = true;
-        if (switcherPending) showSwitcher();
+        if (switcherPending) { if (switcherHidden) chordRelease(); else showSwitcher(); }
         else if (switcherActive) switcherSettle.restart();
     }
     function pluginPresent() { return typeof canvasPlugin !== "undefined" && !!canvasPlugin; }
@@ -3986,12 +4055,22 @@ KWin.SceneEffect {
         id: closeTimer
         interval: Math.max(1, Math.round(170 * effect.animFactor))
         repeat: false
-        onTriggered: {
-            const fn = effect.farewellThen;
-            effect.farewellThen = null;
-            effect.closing = false;
-            if (fn) fn();
-        }
+        onTriggered: effect.takeFarewell()
+    }
+    // The farewell's close, taken now. The close timer's end, and an action of the hand's (the
+    // chord, a walk, a slide, an open) in the farewell's 170 ms: the commit or the cancel has
+    // written everything, so the action starts from the closed desk rather than landing on a scene
+    // about to go (a toggle opened the overview there and the pending close shut it at once; a
+    // walk moved the camera of a canvas that had committed, and the next open took that camera
+    // for the desk's).
+    function takeFarewell() {
+        if (!closing) return;
+        closeTimer.stop();
+        farewellAnim.complete();
+        const fn = farewellThen;
+        farewellThen = null;
+        closing = false;
+        if (fn) fn();
     }
 
     // 1 whenever the canvas is drawn: the windows never fade (a step out zooms
@@ -4070,7 +4149,7 @@ KWin.SceneEffect {
             r = Math.max(r, f.x + f.width); b = Math.max(b, f.y + f.height);
         }
         if (l === Infinity) { l = 0; t = 0; r = 1; b = 1; }
-        const sg = actionScreen().geometry;
+        const sg = (separate && camScreen ? camScreen : actionScreen()).geometry;
         const f = Logic.fitBox(l, t, r, b, sg, 80, zoomMin);
         if (animate) { camGo(f.zoom, f.viewX, f.viewY, undefined, undefined, rate); return; }
         camStop();
@@ -4383,13 +4462,18 @@ KWin.SceneEffect {
         // (the chord, a stale click, an activity switch) must measure the
         // hidden windows against them and not shift them twice.
         entryTargets = copyTargets(targets);
-        const cur = targetOf(currentActivity);
+        // The camera goes to the activity being entered. A switch asked just before is reported
+        // later (KWin's is asynchronous), and the old activity's target here left the closed desk
+        // on it - the view, the saved ViewX, the ground - with the new one current, so the next
+        // open took that view as the new activity's target.
+        const into = dest !== undefined && dest !== null ? dest : currentActivity;
+        const cur = targetOf(into);
         viewX = cur.x;
         viewY = cur.y;
         zoom = 1.0;
         // The shared target of the activity follows the active monitor's, so merging
         // the cameras again starts from where the eye was.
-        if (separate) targets[currentActivity] = { x: cur.x, y: cur.y };
+        if (separate) targets[into] = { x: cur.x, y: cur.y };
         // Every commit leaves its layout on the undo stack, so Ctrl+Z can
         // step back to the one before it.
         if (wasOpen) {
@@ -4457,6 +4541,9 @@ KWin.SceneEffect {
 
     // The chord: step out to the canvas, or enter the location in view.
     function toggle() {
+        // In a farewell's 170 ms the chord starts from the closed desk (takeFarewell): it opened
+        // nothing there before, the commit's close having the last word.
+        takeFarewell();
         // A chord during a slide lands the slide first and then does what it says (as Home, the
         // walk and the search do); the grasp's hold is its own gesture and the chord only ends it.
         if (quiet) { if (grasp) { graspEnd(); return; } landQuiet(); }
@@ -4484,6 +4571,8 @@ KWin.SceneEffect {
         return Math.abs(x - g.x) < 1 && Math.abs(y - g.y) < 1 && Math.abs(z - g.z) < 0.001;
     }
     function toggleFromBorder(border) {
+        // A push in a farewell's 170 ms starts from the closed desk (takeFarewell).
+        takeFarewell();
         if (configuration.BorderSlide) { borderSlide(border); return; }
         if (quiet) { if (grasp) graspEnd(); else finishSlide(); return; }
         // Pushed again with the camera where the push left it: nothing was
@@ -4529,7 +4618,8 @@ KWin.SceneEffect {
     // passed in is focused on arrival: the step into a floated one, which
     // rides the screen and so is wherever the eye is.
     function enterHere(activate) {
-        const g = actionScreen().geometry;
+        // With separate cameras the view is the camera monitor's, wherever the pointer is.
+        const g = (separate && camScreen ? camScreen : actionScreen()).geometry;
         const cx = g.x + g.width / 2, cy = g.y + g.height / 2;
         const c = globalToCanvas(cx, cy);
         const fs = frames();
@@ -4860,6 +4950,7 @@ KWin.SceneEffect {
     // can bring it along (edgePanStep).
     property var dragRaw: ({})
     property int dragIndex: -1
+    property var dragHeld: null
     function beginDrag(index) {
         const e = entries[index];
         if (!e) return;
@@ -4868,6 +4959,7 @@ KWin.SceneEffect {
         camStop();
         dragRaw = {};
         dragIndex = index;
+        dragHeld = e;
         const set = isSelected(e) ? entries.filter(isSelected) : roomOf(e);
         noteBeforeChange(set);
         for (let i = 0; i < set.length; ++i) {
@@ -4966,6 +5058,12 @@ KWin.SceneEffect {
     }
 
     // The drag is over: the grip's release, or anything that ends a gesture.
+    // A drag whose handler went with its delegate (ui.qml's Grip): the gesture is over, and the
+    // drag ends a turn later, out of the scene's teardown.
+    function dropGesture() {
+        sceneGestures = Math.max(0, sceneGestures - 1);
+        if (dragIndex >= 0 || Object.keys(dragRaw).length > 0) Qt.callLater(endDrag);
+    }
     function endDrag() {
         // The throw: a window let go while still moving fast keeps going, on
         // the glide's own Hermite curve with the hand's velocity as its start,
@@ -5051,6 +5149,10 @@ KWin.SceneEffect {
         const gap = configuration.ArrangeGap;
         const box = bbox(list);
         const spots = {}; // internalId -> {x, y}: the landing, for the glide
+        // A row keeps the windows' order across, a column their order down: the reading order
+        // (top first) swapped two side-by-side windows whenever the right one sat a little higher.
+        if (mode === "horizontal") list.sort(function (a, b) { return (a.x - b.x) || (a.y - b.y); });
+        else if (mode === "vertical") list.sort(function (a, b) { return (a.y - b.y) || (a.x - b.x); });
         if (mode === "horizontal") {
             let x = box.x;
             for (let i = 0; i < list.length; ++i) { spots[list[i].window.internalId] = { x: x, y: box.y }; x += list[i].width + gap; }
@@ -6171,7 +6273,13 @@ KWin.SceneEffect {
     // window stays still on screen, which is why it neither trails nor leans.
     function edgeDrag(dx, dy) {
         if (dragIndex < 0) return;
-        dragEntry(dragIndex, dx, dy);
+        // The entries are re-sorted under a held window (a hover's raise, the resync) with their
+        // count unchanged, so the index is looked up again: the stale one carried another window
+        // along the edge while the held one slid away under the pointer.
+        const i = dragHeld ? entries.indexOf(dragHeld) : -1;
+        if (i < 0) return;
+        dragIndex = i;
+        dragEntry(i, dx, dy);
     }
 
     // Called by the shim for a global screen point: true where the canvas
@@ -6206,9 +6314,12 @@ KWin.SceneEffect {
     // KWin routes the pointer by real geometry, so while the transform is
     // live a window of the current activity that moves on the canvas is
     // written at once. The entry takes the new frame position first, so it
-    // absorbs the write as no move.
+    // absorbs the write as no move. The pass-through plugin finds the window
+    // under the pointer the same way (its real frame plus its activity's
+    // target): unwritten, a window dragged in the overview took the pointer
+    // at the bare spot it had left and not on its picture.
     function settle() {
-        if (!planeLive) return;
+        if (!planeLive && !passthroughLive) return;
         for (let i = 0; i < entries.length; ++i) {
             const e = entries[i];
             if (!e || !e.window || e.window.deleted || e.activity !== currentActivity || !onActivity(e.window, currentActivity)) continue;
@@ -6224,7 +6335,7 @@ KWin.SceneEffect {
             settled = true;
         }
     }
-    onRevisionChanged: { if (planeLive) Qt.callLater(settle); Qt.callLater(recluster); scheduleWeave(); }
+    onRevisionChanged: { if (planeLive || passthroughLive) Qt.callLater(settle); Qt.callLater(recluster); scheduleWeave(); }
 
     // Cancel puts every window settle() moved back where it was at open.
     function unsettle() {
@@ -6292,6 +6403,9 @@ KWin.SceneEffect {
         const script =
             "const ds = desktops();" +
             "for (let i = 0; i < ds.length; ++i) {" +
+            // Only the desktops that wear the ground: a write into another's wallpaper config
+            // has plasmashell rebuild that wallpaper (a video one restarts; 5328642).
+            "  if (ds[i].wallpaperPlugin !== 'kwin-canvas-ground') continue;" +
             "  ds[i].currentConfigGroup = ['Wallpaper', 'kwin-canvas-ground', 'General'];" +
             "  ds[i].writeConfig('OffsetX', " + viewX + ");" +
             "  ds[i].writeConfig('OffsetY', " + viewY + ");" +
@@ -6547,6 +6661,10 @@ KWin.SceneEffect {
     // Open quietly if closed. False while the real canvas is open.
     function beginSlide() {
         if (visible && !quiet) return false;
+        // The grasp's scene is the hand's (its pan is the camera's, panStepBy): a slide in it
+        // landed through endSlide and closed the canvas under the held button. A farewell has
+        // written everything; a slide on it was dropped by the close, its view left behind.
+        if (grasp || closing) return false;
         // Safe mode: no scene, so no slide (the view would move with nothing written).
         if (safeMode) return false;
         // A slide that has landed holds the scene one paint more before its
@@ -6579,7 +6697,11 @@ KWin.SceneEffect {
     // under a commit. All of it happens while the thumbnails still cover the
     // screen.
     function endSlide() {
-        if (!quiet) return;
+        // Landed already (the scene holds its last paint, slideCloseTimer): a second landing
+        // measured the same distance against the same entry targets and moved every window the
+        // canvas does not show (minimized, other desktops) by it again. A farewell's quiet scene
+        // (a grasp's commit) is not a slide.
+        if (!quiet || closing || slideCloseTimer.running) return;
         // The landing is the slide's (a swipe's settle can land while a fly still runs): the fly
         // ends with it, so it cannot go on writing the camera of a closed canvas.
         if (flightAnim.running) { flightAnim.stop(); flightPath = null; }
@@ -6721,6 +6843,7 @@ KWin.SceneEffect {
     // A slide or grasp under way lands, and its close is taken: the canvas is closed, or open as
     // the grasp's commit left it.
     function landQuiet() {
+        takeFarewell();
         if (quiet) { if (grasp) graspEnd(); else finishSlide(); }
         takeSlideClose();
     }
@@ -6754,7 +6877,11 @@ KWin.SceneEffect {
     // Pan by one step in a direction (dx, dy in {-1, 0, 1}): the camera moves
     // that way. Closed, it is a slide; open, the camera springs one step.
     function panStepBy(dx, dy) {
-        if (canvasOpen) { panKey(dx, dy); return; }
+        // A farewell's close first: its camera has been committed, and a step on it was taken by
+        // the next open for the desk's.
+        takeFarewell();
+        // In a grasp too: its scene is open, and its camera is what the release commits.
+        if (canvasOpen || grasp) { panKey(dx, dy); return; }
         const st = panStep();
         slide(dx * st.x, dy * st.y);
     }
@@ -6913,6 +7040,7 @@ KWin.SceneEffect {
             // Mapped as every plane spot is: with separate cameras the frame that holds the home
             // says where it shows, not the camera the last open left.
             const pj = projectEntry({ x: home.x, y: home.y, width: g0.width, height: g0.height, out: null }, activityOf(w));
+            noteParked(w, pj, home.x, home.y);
             setReal(w, Qt.rect(Math.round(pj.x), Math.round(pj.y), g0.width, g0.height));
             // A fullscreen game keeps the screen: the window waits at its home.
             if (!gameMode && !wholeOnOneMonitor(w.frameGeometry)) flyToWindow(w);
@@ -7031,7 +7159,7 @@ KWin.SceneEffect {
         if (!spotKindOf(w) || w.skipTaskbar || w.onAllDesktops || !appKey(w)) return false;
         if (!closing && (w.deleted || !w.managed)) return false;
         if (w.desktopWindow || w.dock || w.popupWindow || w.specialWindow) return false;
-        return !(w.move || w.resize || w.fullScreen || w.maximizedHorizontally || w.maximizedVertically || w.tile);
+        return !(w.move || w.resize || w.fullScreen || w.maximizeMode || w.tile);
     }
     // Write one window's spot into the record it owns, a new one when it owns none. Mid-slide the
     // real frames trail the camera, so a quiet scene writes nothing; the open canvas's spots are its
@@ -7102,6 +7230,7 @@ KWin.SceneEffect {
         // Mapped as every plane spot is: with separate cameras the frame that holds the spot says
         // where it shows.
         const pj = projectEntry({ x: rec.x, y: rec.y, width: g.width, height: g.height, out: null }, a);
+        noteParked(w, pj, rec.x, rec.y);
         dbg("newwindow", w.caption + " goes back to its spot (" + rec.x + "," + rec.y + ")");
         setReal(w, Qt.rect(Math.round(pj.x), Math.round(pj.y), g.width, g.height));
         spotHolds[w.internalId] = { until: Date.now() + spotHoldMs, n: 0 };
@@ -7214,7 +7343,7 @@ KWin.SceneEffect {
         function onActivitiesChanged(id) { Qt.callLater(effect.activitiesChanged); }
         // App popups come and go with these too; resync() refreshes them.
         function onWindowAdded(w) { if (w && w.dock) effect.lastDockAt = Date.now(); effect.watchWindow(w); effect.noteNewWindow(w); if (w && w.desktopWindow) Qt.callLater(effect.refreshDesktopWindow); if (effect.visible) Qt.callLater(effect.resync); }
-        function onWindowRemoved(w) { if (w && w.dock) effect.lastDockAt = Date.now(); if (w) { effect.spotRelease(w); delete effect.focusAt[w.internalId]; delete effect.floatHome[w.internalId]; delete effect.blurMemo[String(w.internalId)]; delete effect.revertLog[w.internalId]; delete effect.leftSpots[w.internalId]; delete effect.parked[w.internalId]; delete effect.watchedWindows[w.internalId]; delete effect.planeRestore[w.internalId]; delete effect.holdTrack[w.internalId]; delete effect.dirtyWindows[w.internalId]; } if (w && w.desktopWindow) Qt.callLater(effect.refreshDesktopWindow); if (effect.visible) Qt.callLater(effect.resync); }
+        function onWindowRemoved(w) { if (w && w.dock) effect.lastDockAt = Date.now(); if (w) { effect.spotRelease(w); delete effect.focusAt[w.internalId]; delete effect.focusFlipAt[w.internalId]; delete effect.handAt[w.internalId]; delete effect.floatHome[w.internalId]; delete effect.blurMemo[String(w.internalId)]; delete effect.revertLog[w.internalId]; delete effect.leftSpots[w.internalId]; delete effect.parked[w.internalId]; delete effect.watchedWindows[w.internalId]; delete effect.planeRestore[w.internalId]; delete effect.holdTrack[w.internalId]; delete effect.dirtyWindows[w.internalId]; } if (w && w.desktopWindow) Qt.callLater(effect.refreshDesktopWindow); if (effect.visible) Qt.callLater(effect.resync); }
         // Switching activities at 1:1 switches viewport: the ground follows.
         function onCurrentActivityChanged(id) {
             // A slide belongs to the activity it began on: in flight it has written nothing and
@@ -7229,11 +7358,14 @@ KWin.SceneEffect {
             const w = effect.pendingFocus, fly = effect.pendingFocusFly;
             effect.pendingFocus = null;
             effect.pendingFocusFly = false;
-            if (!effect.visible) {
+            // Closed, or in a commit's farewell (the commit wrote everything): the view is the new
+            // activity's, and is kept for the next login as a landing's is.
+            if (!effect.visible || effect.closing) {
                 const t = effect.targetOf(KWin.Workspace.currentActivity || "");
                 effect.viewX = t.x;
                 effect.viewY = t.y;
                 effect.publishGround();
+                viewSaveTimer.restart();
             }
             if (w && !w.deleted) {
                 // The fly first, as mapFocus does on one activity: its slide opens the quiet
@@ -7749,6 +7881,10 @@ KWin.SceneEffect {
     }
 
     Component.onCompleted: {
+        // The last committed viewport: the plane comes back where it was. Read first: a target
+        // made from the camera on the way (targetBase) must be made from this one.
+        viewX = Number(configuration.ViewX) || 0;
+        viewY = Number(configuration.ViewY) || 0;
         rebuildBindings();
         readSwipeFingers();
         loadHiddenFrames();
@@ -7759,17 +7895,17 @@ KWin.SceneEffect {
         spotSummaryTimer.start();
         loadBookmarks();
         layoutBefore = outputRects();
-        watchAllWindows();
+        // Every activity's target laid out before the windows are watched: watching samples each
+        // window's plane spot (trackFree), and a target made on the way at the camera's (0, 0),
+        // the view not yet read, put every spot sampled at load off by the saved view, so a window
+        // maximized and restored after a reload went that far away.
         refreshActivities();
+        ensureTargets();
+        watchAllWindows();
         refreshDesktopWindow();
         lastDebugSeq = configuration.DebugSeq;
         publishPlugin();
         refreshGroundWallpaper();
-        // The last committed viewport: the plane comes back where it was.
-        viewX = Number(configuration.ViewX) || 0;
-        viewY = Number(configuration.ViewY) || 0;
-        const t0 = targets[currentActivity];
-        if (t0) { t0.x = viewX; t0.y = viewY; }
         // A command left in kwinrc is not run at load: the CLI and the harness send one only once
         // the effect answers as loaded, and clear it once it ran (an `open` left there used to open
         // the canvas at every login).

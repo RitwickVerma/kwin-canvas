@@ -188,6 +188,17 @@ function blurParts(rects, width, height) {
     return (rects || []).map(function (r) { return [r[0] / w, r[1] / h, r[2] / w, r[3] / h]; });
 }
 
+// ---- the switcher ------------------------------------------------------------
+// The index the switcher's steps land on in a pool of n windows ordered by last use. With the
+// active window first (activeFirst), one step is the window used before it; without it (the
+// desktop or a panel has the focus) the first step forward is the pool's first and the first step
+// back its last, as a task switcher's. steps may be negative and larger than n.
+function switcherIndex(n, activeFirst, steps) {
+    if (n <= 0) return -1;
+    const k = activeFirst ? steps : steps > 0 ? steps - 1 : steps;
+    return ((k % n) + n) % n;
+}
+
 // ---- frame authority: the pure half -----------------------------------------
 // KWin keeps a window reachable: at least 100 px of its width (or all of a narrower window) over
 // a monitor, and its top edge from the monitor's top down to 28 px above its bottom (measured on
@@ -450,6 +461,23 @@ function holdStep(hold, was, now, t, cap) {
     if (Math.abs(now.x - was.x) < 1 && Math.abs(now.y - was.y) < 1) return { hold: hold, put: false };
     if (hold.n >= cap) return { hold: null, put: false };
     return { hold: { until: hold.until, n: hold.n + 1 }, put: true };
+}
+
+// Whether a move of a held window ends the hold instead of being put back: KWin rescuing it from a
+// monitor that went (in reach of the layout before, not of this one), or a resize that fills one of
+// the areas (the window's maximize area) or a monitor across or down from its edge - a maximize or
+// a fullscreen, whose geometry KWin applies before it flips the flag. monitorsBefore may be null.
+function holdYields(was, now, monitorsNow, monitorsBefore, areas) {
+    if (!was || !now) return false;
+    if (!inReach(was, monitorsNow) && inReach(was, monitorsBefore || [])) return true;
+    if (Math.abs(now.width - was.width) <= 1 && Math.abs(now.height - was.height) <= 1) return false;
+    const all = (areas || []).concat(monitorsNow);
+    for (let i = 0; i < all.length; ++i) {
+        const a = all[i];
+        if (Math.abs(now.x - a.x) <= 1 && Math.abs(now.width - a.width) <= 1) return true;
+        if (Math.abs(now.y - a.y) <= 1 && Math.abs(now.height - a.height) <= 1) return true;
+    }
+    return false;
 }
 
 // Whether two records say the same thing: the same caption, size (within 8 px) and activity, at

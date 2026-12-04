@@ -216,7 +216,11 @@ the effect tells it what the canvas owns:
   the write as no move, and a pending size from `requestSize()` is asked
   for again. Cancel puts every window it moved back (`unsettle()`); with
   `FramesCarryWindows` a frame drag moves the target and the windows
-  together, so nothing is written and the transform follows.
+  together, so nothing is written and the transform follows. The
+  pass-through plugin finds the window under the pointer the same way (its
+  real frame plus its activity's target, `windowAt`), so `settle()` runs
+  while it is live too: until 2026-12 a window dragged in the overview took
+  the pointer at the bare spot it had left and not on its picture.
 - KWin's pointer position is a plane point. When the transform changes the
   shim warps it so it keeps its screen position; the cursor item is drawn
   at the screen position (`WorkspaceScene::updateCursor`), and screen edges
@@ -745,6 +749,15 @@ cluster's thread order, so a quick Alt+Tab did not reach the window used last, a
 reverse chord (Alt+Shift+Tab) opened KWin's switcher over the canvas's. The canvas now owns both
 reverse chords; KWin's *Walk Through Windows* and its reverse must be unbound. Scenario `228`
 presses the real chords: a tap, a second tap, a hold with Tab and Shift+Tab, the release, Meta+Tab.
+
+In game mode (a fullscreen window or a Steam game has the focus, `FullscreenPause`) the canvas
+stands aside, but the chord is still the task switcher: with KWin's own unbound, a chord that
+returned there left Alt+Tab doing nothing at all over a game or a fullscreen video until 2026-12.
+The chord steps without a scene (`switcherHidden`) and the release flips to the pick; with no
+plugin to see the release it flips at the press. A window that asks to stay out of task switchers
+(`skipSwitcher`) is left out of the pool, and with the active window not in it (the desktop or a
+panel has the focus) the first step back is the pool's last, as the first step on is its first
+(`Logic.switcherIndex`; it was the second last). `211` taps Alt+Tab over a fullscreen window.
 
 The bracket keys (`ClusterNextKey`, `ClusterPrevKey`; `[` and `]`) fly the
 camera between clusters in reading order - the centroids sorted top to
@@ -1443,9 +1456,19 @@ on the change itself would take the maximized rectangle for the free spot);
 `noteReturnedFree` holds the sampler when the flag clears and `restoreToPlane`
 puts the window at that plane spot under the view as it now is, 150 ms later,
 once KWin has applied its own restore. Closed canvas only: an open canvas absorbs
-a window's own geometry changes into the plane. Scenario `146` pins maximize and a
-KWin tile, and fails with the watchers off. KZones writes plain geometry and a
+a window's own geometry changes into the plane. Scenario `146` pins maximize, a
+KWin tile and fullscreen (maximize and the tile fail with the watchers off). KZones writes plain geometry and a
 zone number, so it takes the same path, but it is not installed in the nest.
+
+The flags are read as KWin 6 has them: `maximizeMode`, `tile`, `fullScreen`. Until 2026-12
+`isPlaneWindow` and `spotWorthy` read `maximizedHorizontally` and `maximizedVertically`, which are
+KDecoration's names and undefined on a KWin window, so a maximized window counted as a free one
+there (the frame authority reverted KWin's moves of it, the spot book recorded and restored its
+maximized rectangle). Fullscreen's flip was not watched (`fullScreenChanged`), so a video left
+fullscreen after a slide came back at its old screen spot. And the effect watched the windows
+before it read the saved view (`ViewX`): every spot sampled at load was off by that view, so
+after a reload a window maximized and restored without a move between went that far away; the
+view is read first now and every activity's target laid out before the windows are watched.
 
 ## Bookmarks
 
@@ -1518,8 +1541,14 @@ so the script's spots were older still). A window put back is held for `spotHold
 `Logic.holdStep` puts back any move of its place the canvas did not write, onto the screen or off
 it, with a new size too (the size is the app's), up to `spotHoldCap` (6) times, so a rule that
 forces a place still wins. A hand on the window or a state KWin keeps (maximized, tiled,
-fullscreen, minimized) is the user taking it, and ends the hold. `state` counts the held moves
-(`held=`), and once the holds are over (`spotLoginMs` + `spotHoldMs` after the effect loads) the
+fullscreen, minimized) is the user taking it, and ends the hold at its next frame change; a flip
+of the maximized, tiled or fullscreen flag ends it at once (`stateFlipped`). Two moves end it
+rather than meet it (`Logic.holdYields`): a frame that fills the window's maximize area or a
+monitor across or down from its edge (KWin applies a maximize's geometry before it flips the flag,
+so the hold put the maximized size back at the held spot), and KWin rescuing the window from a
+monitor that went. With `FollowActivation` off, KDE pulling the activated window in ends it too
+(`classifyFrame`). A KWin pull is put back as ever but not counted as another restorer's.
+`state` counts the held moves (`held=`), and once the holds are over (`spotLoginMs` + `spotHoldMs` after the effect loads) the
 effect writes one journal line whatever the Perf knob, "kwin-canvas spots: a login put back N
 windows, held M moves by another restorer (app M), book K spots", which `doctor`'s `spots` line
 repeats.

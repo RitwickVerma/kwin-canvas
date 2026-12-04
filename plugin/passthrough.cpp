@@ -754,29 +754,34 @@ QString CanvasPassthrough::state() const
     // can draw the decor for the window the user is actually on.
     QString win;
     if (KWin::Window *w = workspace()->activeWindow(); w) {
+        // One multi-argument arg(): chained, a caption with a %2 in it (a URL's %2F) took the
+        // next field's value, and every flag after it shifted one place.
+        const auto flag = [](bool on) { return on ? QStringLiteral("1") : QStringLiteral("0"); };
         win = QStringLiteral(" win=%1|%2|%3|%4|%5|%6|%7")
-                  .arg(w->internalId().toString())
-                  .arg(replyField(w->caption()))
-                  .arg(w->maximizeMode() == KWin::MaximizeMode::MaximizeFull ? QStringLiteral("1") : QStringLiteral("0"))
-                  .arg(w->isOnAllDesktops() ? QStringLiteral("1") : QStringLiteral("0"))
-                  .arg(w->keepAbove() ? QStringLiteral("1") : QStringLiteral("0"))
-                  .arg(w->keepBelow() ? QStringLiteral("1") : QStringLiteral("0"))
-                  .arg(w->excludeFromCapture() ? QStringLiteral("1") : QStringLiteral("0"));
+                  .arg(w->internalId().toString(),
+                       replyField(w->caption()),
+                       flag(w->maximizeMode() == KWin::MaximizeMode::MaximizeFull),
+                       flag(w->isOnAllDesktops()),
+                       flag(w->keepAbove()),
+                       flag(w->keepBelow()),
+                       flag(w->excludeFromCapture()));
     }
     // The native title-bar button order rides along too, for the decor applet (replyField keeps
     // the letters plain). It goes before the window, so " win=" stays the trailing token.
     const QString buttons = QStringLiteral(" buttons=%1|%2").arg(replyField(m_buttonsLeft), replyField(m_buttonsRight));
+    // One multi-argument arg(), for the captions' sake (see win above).
+    const auto yes = [](bool on) { return on ? QStringLiteral("true") : QStringLiteral("false"); };
     return QStringLiteral("active=%1 view=(%2,%3) zoom=%4 grab=%5 ground=%6 hover=%7 nav=%8 hold=%9 seam=%10")
-               .arg(m_active ? QStringLiteral("true") : QStringLiteral("false"))
-               .arg(m_viewX)
-               .arg(m_viewY)
-               .arg(m_zoom)
-               .arg(m_grab ? replyField(m_grab->caption()) : QStringLiteral("-"))
-               .arg(m_grabGround ? QStringLiteral("true") : QStringLiteral("false"))
-               .arg(m_hover ? replyField(m_hover->caption()) : QStringLiteral("-"))
-               .arg(m_nav)
-               .arg(m_hold)
-               .arg(atSeam(waylandServer()->seat()->pointerPos()) ? QStringLiteral("1") : QStringLiteral("0"))
+               .arg(yes(m_active),
+                    QString::number(m_viewX),
+                    QString::number(m_viewY),
+                    QString::number(m_zoom),
+                    m_grab ? replyField(m_grab->caption()) : QStringLiteral("-"),
+                    yes(m_grabGround),
+                    m_hover ? replyField(m_hover->caption()) : QStringLiteral("-"),
+                    QString::number(m_nav),
+                    QString::number(m_hold),
+                    atSeam(waylandServer()->seat()->pointerPos()) ? QStringLiteral("1") : QStringLiteral("0"))
         + buttons + win;
 }
 
@@ -1218,14 +1223,18 @@ bool CanvasPassthrough::enter(Window *window, const QPointF &canvas)
     }
     const auto [surface, childLocal] = root->mapToInputSurface(local);
     SeatInterface *seat = waylandServer()->seat();
+    QMatrix4x4 toChild;
+    toChild.translate(childLocal.x() - local.x(), childLocal.y() - local.y());
     if (m_hoverSurface != surface) {
-        QMatrix4x4 toChild;
-        toChild.translate(childLocal.x() - local.x(), childLocal.y() - local.y());
         seat->notifyPointerEnter(surface, global, toChild * toSurface);
         m_hoverSurface = surface;
         m_hover = window;
         if (m_verbose) qCDebug(KWIN_CANVAS) << "canvas-passthrough: entered" << window->caption();
     } else {
+        // The surface's transformation is the one at its enter until told otherwise (seat.h): a
+        // window that moved under the pointer (a maximize, F11, the canvas's own settle) got
+        // every later position offset by the move until the pointer left it.
+        seat->setFocusedPointerSurfaceTransformation(toChild * toSurface);
         seat->notifyPointerMotion(global);
     }
     seat->notifyPointerFrame();
@@ -1286,6 +1295,9 @@ void CanvasPassthrough::reconcileButtons(Qt::MouseButtons down)
     }
     if (m_holdDown && !(down & m_heldButton)) {
         m_holdDown = false;
+        if (m_buttons == Qt::NoButton) {
+            m_grabGround = false;
+        }
         if (m_verbose) qCDebug(KWIN_CANVAS) << "canvas-passthrough: the hold's release went past this filter; the hold is over";
         if (QObject *canvas = canvasEffect()) {
             canvas->setProperty("canvasHold", false);
@@ -1329,6 +1341,10 @@ bool CanvasPassthrough::pointerMotion(PointerMotionEvent *event)
             clearGrab();
         }
         if (m_active) {
+            // A move is the hand at work: the idle clock (4 s without a motion it saw) must not
+            // run out under it.
+            wakeFromIdle();
+            m_idleTimer.start();
             moving->updateInteractiveMoveResize(event->position, event->modifiers);
             return true;
         }
@@ -1411,6 +1427,12 @@ bool CanvasPassthrough::pointerMotion(PointerMotionEvent *event)
         return enter(w, canvas);
     }
     if (w) {
+        // Onto another window: the one hovered is left at once. Kept, it held the pointer, the
+        // hand cue and the keys (Esc included) for the whole rest on the new one, and for good
+        // over the new one's server-side title bar, where no enter ever happens.
+        if (m_hover && m_hover != w) {
+            leave();
+        }
         // The rest, not the pass-over: a new window under the pointer
         // restarts the hover clock, and only the timeout hands the input
         // over. The window already hovered keeps it through the motion.
@@ -1503,6 +1525,13 @@ bool CanvasPassthrough::pointerButton(PointerButtonEvent *event)
                     return true;
                 }
                 m_holdDown = false;
+                // The grasp's zoomed-out world took the pointer (m_grabGround, in pointerMotion);
+                // with no button of a grab down it is the canvas's no more. Left set, a grasp
+                // released into the open overview kept every rest and wheel from the windows
+                // until the next click.
+                if (m_buttons == Qt::NoButton) {
+                    m_grabGround = false;
+                }
                 if (m_verbose) qCDebug(KWIN_CANVAS) << "canvas-passthrough: hold released, canvas closes";
                 if (QObject *canvas = canvasEffect()) {
                     canvas->setProperty("canvasHold", false);
@@ -1538,6 +1567,21 @@ bool CanvasPassthrough::pointerButton(PointerButtonEvent *event)
     if (!m_active && !m_holdDown) {
         return false;
     }
+    // A move or resize KWin runs (a CSD drag a passed-on press started): while the canvas is
+    // open its release is taken here as KWin's move-resize filter would (see pointerMotion), the
+    // move ending when the last button is up. Before the chrome and the idle checks: a release
+    // over a panel, or after an idle time-out, returned before this, the effects' filter ate it,
+    // and the window went on following the cursor after the release and after the close.
+    if (Window *moving = workspace()->moveResizeWindow()) {
+        clearGrab();
+        if (m_active) {
+            if (event->state == PointerButtonState::Released && event->buttons == Qt::NoButton) {
+                moving->endInteractiveMoveResize();
+            }
+            return true;
+        }
+        return false;
+    }
     // The system's own chrome - a dock, a panel, an applet's dropdown -
     // owns its pixels. A press over it never enters or activates the
     // window drawn underneath; the scene's handlers stand back too (the
@@ -1563,19 +1607,6 @@ bool CanvasPassthrough::pointerButton(PointerButtonEvent *event)
     // after the overworld opens is the canvas's, not the window's.
     // The release of a press the window got is the window's, idle or not.
     if ((!m_settled || wasIdle) && !(m_grab && event->state == PointerButtonState::Released)) {
-        return false;
-    }
-    // A move or resize KWin runs (a CSD drag a passed-on press started): while the canvas is
-    // open its release is taken here as KWin's move-resize filter would (see pointerMotion), the
-    // move ending when the last button is up.
-    if (Window *moving = workspace()->moveResizeWindow()) {
-        clearGrab();
-        if (m_active) {
-            if (event->state == PointerButtonState::Released && event->buttons == Qt::NoButton) {
-                moving->endInteractiveMoveResize();
-            }
-            return true;
-        }
         return false;
     }
     const bool pressed = event->state == PointerButtonState::Pressed;

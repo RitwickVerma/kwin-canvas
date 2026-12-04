@@ -8,6 +8,42 @@ float, dodge and snap; two monitors share one plane; a panel decor, a map widget
 decoration come with it; and `kwin-canvas doctor` and `setup` keep the install and KDE's settings
 honest. The lines below are the detail, newest first.
 
+- A bug-fix pass over the whole canvas, from five reviews of its parts:
+  - Alt+Tab works over a game or a fullscreen video. The canvas stands aside there (game mode),
+    and its switcher, bound over KWin's own, stood aside with it: the chord did nothing at all.
+    It now flips to the window used before, with no canvas over the game.
+  - Maximized windows are treated as maximized. The canvas read two flags KWin 6 does not have,
+    so a maximized window counted as a free one: KWin's moves of it were undone, and the spot book
+    kept its maximized rectangle as its place. A window maximized right after a login is no longer
+    put back at its old spot with the maximized size.
+  - A video or game that leaves fullscreen after the desk slid goes back to its place on the plane,
+    as a maximized or tiled window already did.
+  - After the effect reloads, a window maximized and restored no longer lands a whole view away.
+    With several activities, the other activities' desks are now laid out beside the current one
+    at load as they are at the first open; windows the spot book kept for them may come back one
+    desk over at the first login after the update.
+  - In the overview: a window you dragged takes the pointer on its new spot, not its old one; a
+    drag no longer dies, leaving the next Enter waiting five seconds, when a window opens or
+    closes under it; out-of-view markers follow a window that Tidy or undo moved; the float and
+    app-home menu labels follow the selection; search results follow windows that open or close;
+    a window held at the screen's edge is the one that rides the edge pan; and Arrange
+    horizontally keeps the windows' left-to-right order.
+  - Fast hands: a walk or a pan key right after a slide landed moved minimized windows twice;
+    a key or a pan in the overview's closing fade moved a camera that had already committed (the
+    next open then shifted the desk); a slide inside a mouse-button hold closed the canvas under
+    the held button; and a chord pressed during the close was lost.
+  - With the pass-through plugin: an app's own title-bar drag in the overview ends when you let
+    go (it could follow the cursor after the release); the pointer reaches windows again after a
+    hold is released in the overview; moving from one window onto another hands the input over;
+    a window that moves under the pointer gets the right pointer positions; and a window title
+    with a `%2` in it no longer scrambles the window-buttons applet. These need the plugin
+    rebuilt (`make plugin-install-system`).
+  - Smaller: the switcher steps back to the right window when the desktop has the focus and
+    leaves out windows that ask to be left out of task switchers; its card shows above a bottom
+    toolbar; the Canvas Map's "Keep above" tick no longer carries over to the next window;
+    switching activity in or around a close keeps the camera on the new activity; and
+    `kwin-canvas setup` makes the canvas read the corners it changed.
+
 - Windows a login puts back stay put. A script that restores window positions too (Remember
   Window Positions) runs after the canvas: it moves a window once more a second after it appears,
   and a browser's windows about 26 s later, to the screen spots it kept when the app last closed,

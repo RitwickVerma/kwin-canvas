@@ -1005,6 +1005,36 @@ ok("an overlap is zero apart", L.clusterDist(rect(1, 0, 0, 200, 200), rect(2, 10
     const s4 = L.holdStep({ until: 45000, n: 6 }, F(-3000, 200, 800, 600), F(400, 300, 800, 600), 1000, 6);
     ok("holdStep: something that never gives way wins after cap put-backs", s4.put === false && s4.hold === null);
     ok("holdStep: no hold, nothing put back", L.holdStep(null, F(0, 0, 1, 1), F(5, 5, 1, 1), 0, 6).put === false);
+
+    // The switcher's pick.
+    ok("switcherIndex: active first, one step is the window used before it", L.switcherIndex(3, true, 1) === 1);
+    ok("switcherIndex: active first, one step back is the oldest", L.switcherIndex(3, true, -1) === 2);
+    ok("switcherIndex: active first, steps wrap", L.switcherIndex(3, true, 4) === 1 && L.switcherIndex(3, true, -4) === 2);
+    ok("switcherIndex: no active window, one step is the pool's first", L.switcherIndex(3, false, 1) === 0);
+    ok("switcherIndex: no active window, one step back is the pool's last (was its second last)", L.switcherIndex(3, false, -1) === 2);
+    ok("switcherIndex: no active window, two windows: forward and back differ", L.switcherIndex(2, false, 1) === 0 && L.switcherIndex(2, false, -1) === 1);
+    ok("switcherIndex: an empty pool", L.switcherIndex(0, true, 1) === -1);
+
+    // What ends a hold instead of meeting it.
+    const mon = [F(0, 0, 2560, 1440)], area = [F(0, 40, 2560, 1400)];
+    ok("holdYields: a restorer's move off the screen is held",
+        L.holdYields(F(300, 200, 800, 600), F(-3000, 200, 800, 600), mon, null, area) === false);
+    ok("holdYields: a restorer's move with a new size is held",
+        L.holdYields(F(300, 200, 800, 600), F(500, 300, 1200, 700), mon, null, area) === false);
+    ok("holdYields: a maximize (the area's rect, before KWin flips the flag) ends it",
+        L.holdYields(F(300, 200, 800, 600), F(0, 40, 2560, 1400), mon, null, area) === true);
+    ok("holdYields: a vertical maximize ends it",
+        L.holdYields(F(300, 200, 800, 600), F(300, 40, 800, 1400), mon, null, area) === true);
+    ok("holdYields: a horizontal maximize ends it",
+        L.holdYields(F(300, 200, 800, 600), F(0, 200, 2560, 600), mon, null, area) === true);
+    ok("holdYields: a fullscreen (the monitor's rect) ends it",
+        L.holdYields(F(300, 200, 800, 600), F(0, 0, 2560, 1440), mon, null, area) === true);
+    ok("holdYields: a window already the area's width moved without a resize is held",
+        L.holdYields(F(0, 200, 2560, 600), F(-3000, 200, 2560, 600), mon, null, area) === false);
+    ok("holdYields: KWin rescuing a window from a monitor that went ends it",
+        L.holdYields(F(2900, 200, 800, 600), F(300, 200, 800, 600), mon, [F(0, 0, 2560, 1440), F(2560, 0, 1920, 1080)], area) === true);
+    ok("holdYields: a move from a spot out of reach before too is held",
+        L.holdYields(F(9000, 200, 800, 600), F(300, 200, 800, 600), mon, [F(0, 0, 2560, 1440), F(2560, 0, 1920, 1080)], area) === false);
 }
 
 // ---- the census: every function of logic.js is called by a test above ----
