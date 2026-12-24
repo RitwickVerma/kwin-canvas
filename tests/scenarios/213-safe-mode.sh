@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Ritwick Verma <verma1997@gmail.com>
 # SPDX-License-Identifier: GPL-2.0-or-later
 # shellcheck source=../tests/lib.sh
-scenario_desc="safe mode: when ui.qml fails to load the canvas closes and stays closed - no black overlay, no frozen slide, no window moved - and logs it once; a hot reload of a good ui.qml brings it back"
+scenario_desc="safe mode: when ui.qml fails to load the canvas closes and stays closed - no black overlay, no frozen slide, no window moved - and logs it once; a hot reload of a good ui.qml brings it back, and so does a good ui.qml by itself, tried again out of sight"
 
 safe() { c state >/dev/null; grep -o ' safe=[01]' <<<"$(head -1 <<<"$LAST_STATE")" | cut -d= -f2; }
 reals() {
@@ -42,6 +42,23 @@ run_scenario() {
     c open; sleep 1.0; c state
     assert_eq "and the canvas opens again" "$(sget visible)" true
     c cancel >/dev/null; sleep 0.8
+
+    # A failure that passes (one bad load in a login's rush): no hot reload, no relogin. The first
+    # try, a second later, meets the broken file still; the next one finds it good.
+    printf 'import QtQuick\nNoSuchType {}\n' > "$ui"
+    hot
+    c open; sleep 2.5
+    assert_eq "a broken scene is safe mode again, its first new try failed" "$(safe)" 1
+    cp "$OUT/ui.qml.good" "$ui"
+    local i; for i in $(seq 1 15); do sleep 1; [ "$(safe)" = 0 ] && break; done
+    assert_eq "the canvas leaves safe mode by itself" "$(safe)" 0
+    c open; sleep 1.0; c state
+    assert_eq "and opens" "$(sget visible)" true
+    c cancel >/dev/null; sleep 0.8
+    c open; sleep 1.0; c state
+    assert_eq "and opens a second time" "$(sget visible)" true
+    c cancel >/dev/null; sleep 0.8
+    assert_eq "it says the scene loaded again" "$(grep -ac 'the scene loaded again after' "$LOG")" 1
     kwriteconfig6 --file "$CONF/kwinrc" --group Effect-kwin-canvas --key HotRev --delete
     c state >/dev/null
     arrange >/dev/null

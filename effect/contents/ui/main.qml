@@ -2010,6 +2010,10 @@ KWin.SceneEffect {
             if (rect.width === g.width && rect.height === g.height) {
                 if (pluginMove(w, rect.x, rect.y)) return;
                 if (rect.x !== g.x || rect.y !== g.y) noteLeftSpot(w, g);
+            } else if (spotHolds[w.internalId] && spotHolds[w.internalId].front) {
+                // A size is the client's to commit, and the frame changes only then, outside this
+                // write: a new window's hold would take the canvas's own move for a restorer's.
+                delete spotHolds[w.internalId];
             }
             w.frameGeometry = rect;
         } finally { selfWriting--; }
@@ -4169,20 +4173,64 @@ KWin.SceneEffect {
     // ---- open / close ------------------------------------------------------
     // Safe mode: the scene file failed to load (a QML error in ui.qml), so every open would be a
     // black overlay over the desktop and every slide a frozen one. The canvas closes, logs it once
-    // and refuses to open: the desktop is plain KWin until ui.qml loads again, which a hot reload
-    // (make hot) or a relogin tries. `kwin-canvas check` and doctor name the error.
+    // and refuses to open: the desktop is plain KWin until ui.qml loads again. `kwin-canvas check`
+    // and doctor name the error. A good file can fail once too (2026-12-23: "Grip is not a type" 2 s
+    // after the same file had loaded, in a login's rush), and that must not cost the session its
+    // canvas: the file is compiled again out of sight 1, 10 and 60 s later, each time under a new
+    // URL, since the engine may remember the failed one. The first that compiles ends safe mode;
+    // after three the file itself is broken, and a hot reload (make hot) or a relogin tries again.
     property bool safeMode: false
-    function sceneFailed() {
-        if (!safeMode) {
-            console.warn("kwin-canvas: the scene (ui.qml) failed to load; the canvas stays closed until it loads again (kwin-canvas doctor names the error)");
+    property int sceneTry: 0        // the stamp of the URL the Loader uses
+    property int sceneStamp: 0      // the last stamp tried, never reused in a session
+    property int sceneTries: 0      // tries since the scene last loaded
+    property var sceneProbe: null   // the component being tried, kept so the Loader finds it compiled
+    readonly property var sceneTryMs: [1000, 10000, 60000]
+    function sceneUrl(n) {
+        const stamp = (hotRev > 0 || n > 0) ? "?rev=" + hotRev + (n > 0 ? "." + n : "") : "";
+        return Qt.resolvedUrl("ui.qml") + stamp;
+    }
+    function sceneLoaded() {
+        if (sceneTries > 0) console.info("kwin-canvas: the scene loaded again after " + sceneTries + " tries");
+        sceneTries = 0;
+    }
+    function planSceneTry() {
+        if (sceneTries >= sceneTryMs.length) {
             notify("Canvas: the scene failed to load, so the canvas stays closed (kwin-canvas doctor)");
+            return;
         }
-        safeMode = true;
+        sceneTryTimer.interval = sceneTryMs[sceneTries];
+        sceneTryTimer.restart();
+    }
+    function trySceneAgain() {
+        if (!safeMode) return;
+        sceneTries++;
+        const n = ++sceneStamp, probe = Qt.createComponent(sceneUrl(n), Component.Asynchronous);
+        sceneProbe = probe;
+        const done = function () {
+            if (probe.status === Component.Loading || effect.sceneProbe !== probe || !effect.safeMode) return;
+            if (probe.status === Component.Ready) {
+                effect.sceneTry = n;
+                effect.safeMode = false;
+                dbg("scene", "compiled on try " + effect.sceneTries + ": out of safe mode");
+            } else {
+                effect.planSceneTry();
+            }
+        };
+        if (probe.status === Component.Loading) probe.statusChanged.connect(done); else done();
+    }
+    Timer { id: sceneTryTimer; onTriggered: effect.trySceneAgain() }
+    function sceneFailed() {
+        // Once per failure, however many screens' views report it.
+        if (!safeMode) {
+            if (sceneTries === 0) console.warn("kwin-canvas: the scene (ui.qml) failed to load; the canvas stays closed until it loads again (kwin-canvas doctor names the error)");
+            safeMode = true;
+            planSceneTry();
+        }
         // The plugin must not keep the pointer and the keys for a canvas that is not there.
         dropPassthrough();
         Qt.callLater(function () { visible = false; quiet = false; camStop(); });
     }
-    onHotRevChanged: safeMode = false
+    onHotRevChanged: { sceneTryTimer.stop(); sceneProbe = null; sceneTries = 0; safeMode = false; }
     function open(quietMode, spec) {
         // Asked again until it took: at load the plugin may not have found the effect yet.
         if (!viewCached && configuration.ViewCaching !== false && passthrough) publishViewCaching();
@@ -4398,9 +4446,6 @@ KWin.SceneEffect {
         // channel uses it so), but it is a second ask for a close that has
         // landed: its layout must not go on the undo stack a second time.
         const wasOpen = visible;
-        // The overview's commit is the hand's word on where every window is: a new window's hold is
-        // over. Not the quiet scene's (a grasp), which may come up on its own right after.
-        if (wasOpen && !quiet) for (const id in spotHolds) if (spotHolds[id].front) delete spotHolds[id];
         endSwitcher();
         finishEntryAnims();
         stopClickPan();
@@ -7007,7 +7052,8 @@ KWin.SceneEffect {
         }
         const p = Logic.frontSpot({ width: g.width, height: g.height }, { x: a.x, y: a.y, width: a.width, height: a.height }, taken, 32);
         if (Math.abs(g.x - p.x) >= 1 || Math.abs(g.y - p.y) >= 1) {
-            dbg("newwindow", w.caption + " opened at (" + Math.round(g.x) + "," + Math.round(g.y) + "): put in front, on " + s.name);
+            dbg("newwindow", w.caption + " opened at (" + Math.round(g.x) + "," + Math.round(g.y) + "), " + Math.round(g.width) + "x" + Math.round(g.height)
+                + ": put in front at (" + p.x + "," + p.y + "), on " + s.name);
             setReal(w, Qt.rect(p.x, p.y, g.width, g.height));
         }
         if (!spotHolds[w.internalId]) frontPlaced++;
@@ -7145,6 +7191,12 @@ KWin.SceneEffect {
     property var spotBook: ({})
     property var spotOwner: ({})      // internalId -> the record that window writes
     property var spotPending: ({})    // internalId -> { start } for a new window until its restore runs
+    // In the overview the hand decides where every window is, so a new window's hold ends as it
+    // opens. The quiet scene (a slide, a grasp) is not the overview.
+    readonly property bool overviewOpen: visible && !quiet
+    onOverviewOpenChanged: {
+        if (overviewOpen) for (const id in spotHolds) if (spotHolds[id].front) delete spotHolds[id];
+    }
     property var spotHolds: ({})      // internalId -> { until, n } for a window put back, while held
     property var appStartAt: ({})     // app key -> when its latest start began
     property string spotsWritten: ""
@@ -8010,12 +8062,12 @@ KWin.SceneEffect {
     Component {
         id: sceneDelegate
         Loader {
-            source: Qt.resolvedUrl("ui.qml") + (effect.hotRev > 0 ? "?rev=" + effect.hotRev : "")
+            source: effect.sceneUrl(effect.sceneTry)
             // The loaded scene must own the keyboard focus: KWin delivers the
             // scene's keys to the QuickView's active focus item, and a static
             // focus binding inside a loaded item does not take it - the split
             // taught us that the hard way. Re-assert on every load.
-            onLoaded: item.forceActiveFocus();
+            onLoaded: { item.forceActiveFocus(); effect.sceneLoaded(); }
             onStatusChanged: if (status === Loader.Error) effect.sceneFailed()
         }
     }
