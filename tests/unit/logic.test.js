@@ -940,7 +940,9 @@ ok("an overlap is zero apart", L.clusterDist(rect(1, 0, 0, 200, 200), rect(2, 10
     ok("spotMatch: the same activity breaks the tie between two sizes alike",
         L.spotMatch(recs, { c: "Downloads — Dolphin", w: 1200, h: 700, a: "A" }, []) === 0);
     ok("spotMatch: among equals the latest wins",
-        L.spotMatch(recs, { c: "x", w: 10, h: 10, a: "C" }, []) === 1);
+        L.spotMatch(recs, { c: "x", w: 1200, h: 700, a: "C" }, []) === 2);
+    ok("spotMatch: several records and neither the caption nor the size says which: none",
+        L.spotMatch(recs, { c: "x", w: 10, h: 10, a: "A" }, []) === -1);
     ok("spotMatch: a record a window owns is taken",
         L.spotMatch(recs, { c: "Home — Dolphin", w: 1200, h: 700, a: "A" }, [recs[0]]) === 2);
     ok("spotMatch: every record taken, nothing", L.spotMatch(recs, { c: "Home — Dolphin", w: 1, h: 1, a: "A" }, recs) === -1);
@@ -1007,6 +1009,19 @@ ok("an overlap is zero apart", L.clusterDist(rect(1, 0, 0, 200, 200), rect(2, 10
     ok("holdStep: no hold, nothing put back", L.holdStep(null, F(0, 0, 1, 1), F(5, 5, 1, 1), 0, 6).put === false);
 
     // The switcher's pick.
+    const area1 = { x: 0, y: 40, width: 2560, height: 1400 };
+    const fs = function (w, h, taken) { const p = L.frontSpot({ width: w, height: h }, area1, taken, 32); return p.x + "," + p.y; };
+    ok("frontSpot: the middle of the area", fs(800, 600, []) === "880,440");
+    ok("frontSpot: stepped off a window that sits there", fs(800, 600, [{ x: 880, y: 440 }]) === "912,472");
+    ok("frontSpot: and off the one stepped before it", fs(800, 600, [{ x: 880, y: 440 }, { x: 912, y: 472 }]) === "944,504");
+    ok("frontSpot: larger than the area starts at its corner", fs(3000, 2000, []) === "0,40");
+    ok("frontSpot: never stepped out of the area", fs(2550, 1390, [{ x: 5, y: 45 }]) === "5,45");
+    const bk = { a: [{ t: 1000, o: 1 }, { t: 2000 }], b: [{ t: 100000 }, { t: 90000 }], c: [null] };
+    const ls = L.lastSessionSpots(bk, 30000);
+    ok("lastSessionSpots: open at a reset, and closed with the logout; not one closed earlier",
+        ls.length === 3 && ls.indexOf(bk.a[0]) >= 0 && ls.indexOf(bk.a[1]) < 0 && ls.indexOf(bk.b[1]) >= 0);
+    ok("lastSessionSpots: an empty book", L.lastSessionSpots(undefined, 1).length === 0);
+    ok("spotMatch: one record is taken whatever it says", L.spotMatch([{ c: "a", w: 9, h: 9, a: "A", t: 1 }], { c: "b", w: 500, h: 500, a: "B" }, []) === 0);
     ok("switcherIndex: active first, one step is the window used before it", L.switcherIndex(3, true, 1) === 1);
     ok("switcherIndex: active first, one step back is the oldest", L.switcherIndex(3, true, -1) === 2);
     ok("switcherIndex: active first, steps wrap", L.switcherIndex(3, true, 4) === 1 && L.switcherIndex(3, true, -4) === 2);

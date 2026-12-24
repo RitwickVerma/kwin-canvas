@@ -1520,9 +1520,14 @@ windows). A starting app's windows are put back only while a login brings the ap
 90 s after the effect loads (`spotLoginMs`; the owner's last four logins brought their apps back 7
 to 84 s after KWin started), judged as each window appears (`restoreSpot`, run by the new-window
 clock 900 ms later, so after Remember Window Positions has moved it). A running app's next window
-is a new one. Of the app's records not owned by an open window, `Logic.spotMatch` takes the same
-caption first, then the same size (within 8 px), then the same activity, the latest among equals,
-and the latest when nothing matches (an app with one window comes back where its last one was).
+is a new one, and so is one the hand has just asked for: a press of a button, or a launcher or
+menu taking the keys, in the 10 s before it (`deskTouchedAt`; scenario `232`). Only the last
+session's windows are candidates (`Logic.lastSessionSpots`): a record carries `o` while its window
+is open, so a reset leaves the mark behind, and a logout's closes all fall in the book's last 30 s.
+Of those not owned by an open window, `Logic.spotMatch` takes the same caption first, then the same
+size (within 8 px), then the same activity, the latest among equals. When neither caption nor size
+matches it takes an app's only record, and none out of several: until 2026-12-23 it took the
+latest of any age, a popup's included, and the window went off the screen to a spot never its own.
 The record is projected like every plane spot (`projectEntry`, so separate cameras park it when no
 frame holds it). A window put back off the screen stays there and the camera stays where it was
 left: the layout comes back around it. A starting app's spot comes before its home, and a window
@@ -1561,8 +1566,22 @@ record. And the trim drops a record that repeats a newer or an owned one (`Logic
 same caption, size and activity within 32 px): the owner's Brave held eight records of which seven
 were popups, two sign-in windows at one spot among them.
 
-After the login, an app opened again opens where KDE places it, in front of the hand that asked for
-it, and its home and `NewWindowsInView` apply as to any new window. The first build put a restarted
+**A new window opens in front of you.** Everything else is placed by one rule
+(`NewWindowsInView`, `placeInFront`): the middle of the monitor under the pointer, less its panels,
+stepped 32 px off a window whose corner is there (`Logic.frontSpot`). It is written as the window
+is added, before its first paint, then again 900 ms later if the window has taken another size, and
+held like a login's window for 16 s (30 s in the first two and a half minutes, the script's login
+boost), at most three times, so a shortcut that moves a window gets through on its insisting; the
+overview's commit ends it, the hand having had its say on every window, and so does KZones putting
+the window in a zone (it sets `zone` on the window before it writes the frame). The
+state's `front=` counts the windows and `frontheld=` the moves put back. Left alone: a dialog or
+any window over another, a game, a maximized, tiled or fullscreen window, a float, an app with a
+home, another activity's window, and one that appears under a held button (a torn-off tab is in the
+hand). In the open overview only the old rescue runs. Before 2026-12-23 KWin's placement stood and
+only a window wholly off every monitor was brought in, so one that Remember Window Positions put
+half on a monitor or on the other one stayed: the owner's journal has Brave moved by -1320,1019
+3 ms after it opened, "random places instead of in front of me every single time". Scenario `212`.
+The first build put a restarted
 app's window back at any time and slid the desk after it when it was off the screen; on
 2026-11-19 the owner asked why new windows opened at random places: a widget's settings dialog,
 an app of one window, had gone back to where the last one stood and taken the desk 2615 px away

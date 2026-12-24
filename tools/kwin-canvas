@@ -894,6 +894,9 @@ qml_errors() {
 # DOCTOR_JOURNAL_FILE reads a saved dump instead.
 doctor_spots() {
     local src line
+    if [ "$(ini_get "$2/kwinrc" Plugins rememberwindowpositionsEnabled false)" = true ]; then
+        verdict WARN spots "the Remember Window Positions script is on: it moves windows to old screen spots, which on the plane are elsewhere; the canvas holds its windows against it, and turning it off (System Settings > Window Management > KWin Scripts) ends the tug"
+    fi
     if [ "$(ini_get "$2/kwinrc" Effect-kwin-canvas RestoreSpots true)" = false ]; then
         verdict INFO spots "RestoreSpots is off: windows open where KDE places them after a login"; return
     fi

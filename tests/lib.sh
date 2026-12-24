@@ -122,6 +122,8 @@ sget() {
         spots)    sed -n 's/.* spots=\([0-9]*\).*/\1/p' <<<"$line" ;;
         restored) sed -n 's/.* restored=\([0-9]*\).*/\1/p' <<<"$line" ;;
         restoring) sed -n 's/.* restoring=\([0-9]*\).*/\1/p' <<<"$line" ;;
+        front)    sed -n 's/.* front=\([0-9]*\).*/\1/p' <<<"$line" ;;
+        frontheld) sed -n 's/.* frontheld=\([0-9]*\).*/\1/p' <<<"$line" ;;
         held)     sed -n 's/.* held=\([0-9]*\).*/\1/p' <<<"$line" ;;
         deskwin) sed -n 's/.* deskwin=\([0-9]*\).*/\1/p' <<<"$line" ;;
         map)      sed -n 's/.* map=\([a-z-]*\).*/\1/p' <<<"$line" ;;

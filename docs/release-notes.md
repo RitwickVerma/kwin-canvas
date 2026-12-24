@@ -8,6 +8,13 @@ float, dodge and snap; two monitors share one plane; a panel decor, a map widget
 decoration come with it; and `kwin-canvas doctor` and `setup` keep the install and KDE's settings
 honest. The lines below are the detail, newest first.
 
+- New windows open in front of you: in the middle of the monitor your pointer is on, a step off
+  the last one, and they stay there when a script such as Remember Window Positions tries to move
+  them to an old spot. Remembered places are now used for one thing, putting a login's windows
+  back, and only for windows that were open when the last session ended and that the canvas can
+  tell apart by title or size. Something you start yourself during a login opens in front of you
+  too. `kwin-canvas doctor` warns when Remember Window Positions is on, since the canvas does its
+  job. "New windows open in front of you" in the settings turns the rule off.
 - A bug-fix pass over the whole canvas, from five reviews of its parts:
   - Alt+Tab works over a game or a fullscreen video. The canvas stands aside there (game mode),
     and its switcher, bound over KWin's own, stood aside with it: the chord did nothing at all.

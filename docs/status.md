@@ -44,6 +44,21 @@ and back to where it began, the dock approach, and a wallpaper that is not a pic
 to 12% (all on the compositor's main thread). The idle bob was the one decorative
 cost, 21% of a core zoomed out, and is gone.
 
+**New windows open in front of you (2026-12-23).** The owner: "why TF do windows keep openining at
+random ass places instead of in front of me every single time". From the live journal and the code:
+Remember Window Positions moved new windows to old spots (Brave by -1320,1019, 3 ms after it
+opened), the canvas brought back only windows wholly off every monitor, and for 90 s after a login
+the spot book put an app's window at any old record, matching or not. Now one rule places a new
+window (`placeInFront`, `Logic.frontSpot`): the middle of the monitor under the pointer, held
+against restorers for 16 s. The book serves logins only, with the last session's windows only
+(`Logic.lastSessionSpots`), and never a window the hand just asked for (`deskTouchedAt`). `doctor`
+warns while Remember Window Positions is on. The hold ends at the overview's commit (`183` found
+it undoing one) and when KZones zones the window. The model is in
+[architecture.md](architecture.md). Verified in the nest on 2026-12-23, each
+scenario in a fresh one: `10 20 116 146 170 183 206 212 216 226 231 232`, 120 pass, 0 fail (`20`'s
+two golden failures of the run before came from sharing a nest with `231`). Not verified: the
+live session, a real login, and KZones itself (its `zone` mark was read in its source, not run).
+
 **A bug-fix drive (2026-12-03).** The owner: "I think there are many bugs still and you need a
 bugfix drive". The live journal of this boot and the three before had no QML or JS error from the
 effect, so five read-only reviews went over the code by part (the frame authority and the spot
@@ -69,8 +84,8 @@ before the chrome and idle checks, `m_grabGround` cleared with the hold, the hov
 window, the surface transformation refreshed on a same-surface motion, and the state line built in
 one `arg()` pass. In the CLI `doctor_session` reads system installs and `setup` reconfigures the
 effect. Verified so far: `make unit` (logic 440 with `holdYields` and `switcherIndex`, cli 210),
-`make lint`, `make plugin` builds. Not verified yet: the nest (a game is on the GPU), the live
-session, and the plugin installed (root's copy, `make plugin-install-system`). Left open, from the
+`make lint`, `make plugin` builds. Not verified yet: the full suite in the nest (the
+scenarios above and `124 184 211 228` ran with it), the live session, and the plugin installed (root's copy, `make plugin-install-system`). Left open, from the
 reviews: the plugin dismissing an app popup on an outside press (the popup filter comes after the
 effects' filter), the late `setActive(false)` leave, a CSD drag's position at a zoom other than 1,
 the camera publish on an activity switch while open, persisting non-current activities' targets

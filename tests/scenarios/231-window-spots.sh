@@ -47,6 +47,8 @@ print(1 if any("%d %d" % (x["x"], x["y"]) == sys.argv[2] for x in b.get(sys.argv
     # A camera away from the origin, so a plane spot and a real frame differ.
     c "slide 2000 700" >/dev/null; sleep 1.5
     setcfg RestoreSpots true
+    # The new-window rule has its own scenario (212); its hold would stand against this one's moves.
+    setcfg NewWindowsInView false
     launch
     view
     assert_eq "an app the book does not know opens as KDE places it" "$(sget restored)" 0
@@ -101,7 +103,7 @@ print(1 if any("%d %d" % (x["x"], x["y"]) == sys.argv[2] for x in b.get(sys.argv
     assert_eq "a move with a new size: the place is held" "$gx $gy" "$hx $hy"
     assert_eq "and the size is the app's" "$gw $gh" "$((hw + 60)) $((hh + 40))"
     view
-    assert_true "the state line counts the held moves ($(sget held))" "$(sget held)" -ge 4
+    assert_true "the state line counts the held moves ($(sget held))" "$(sget held)" -ge 3
     sleep 3.5
     assert_eq "and the spot in the book is still the login's" "$(holds "$r")" 1
     # The user takes the window (maximized and back): the hold is over, and a move is its own.
@@ -145,6 +147,7 @@ print(1 if any("%d %d" % (x["x"], x["y"]) == sys.argv[2] for x in b.get(sys.argv
     for i in $(seq 1 120); do c state; [ "$(sget restoring)" = 0 ] && break; sleep 1; done
     assert_eq "the login's restore ends" "$(sget restoring)" 0
     assert_eq "the book still has the window's spot" "$(holds "$r")" 1
+    kwriteconfig6 --file "$CONF/kwinrc" --group Effect-kwin-canvas --key NewWindowsInView --delete
     view
     local mvx=$vx mvy=$vy
     launch
@@ -164,7 +167,7 @@ print(1 if any("%d %d" % (x["x"], x["y"]) == sys.argv[2] for x in b.get(sys.argv
     done
     echo "   spots: $sum"
     assert_true "the login writes one line of what it put back and held ($sum)" \
-        "$(grep -cE '^a login put back 1 windows, held [4-9] moves by another restorer \(org\.kde\.kcharselect [4-9]\)' <<<"$sum")" -eq 1
+        "$(grep -cE '^a login put back 1 windows, held [3-9] moves by another restorer \(org\.kde\.kcharselect [3-9]\)' <<<"$sum")" -eq 1
 
     closeall
     kwriteconfig6 --file "$CONF/kwinrc" --group Effect-kwin-canvas --key WindowSpots --delete

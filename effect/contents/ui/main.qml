@@ -2088,6 +2088,12 @@ KWin.SceneEffect {
         // A hand on the window or a state KWin keeps (maximized, tiled, fullscreen, minimized):
         // the window is the user's again, and a login's hold on it is over.
         if (!isPlaneWindow(w)) { delete spotHolds[id]; return "adopt"; }
+        // KZones marks the window with its zone before it writes the frame: the user's tiler, not
+        // a restorer, so a new window's hold gives way at once.
+        if (spotHolds[id] && spotHolds[id].front && typeof w.zone === "number" && w.zone >= 0) {
+            delete spotHolds[id];
+            return "adopt";
+        }
         // With following the activation turned off, KDE brings the activated window in (a pull):
         // leave it. A plain move of the active window is not that (a restorer's, at a login).
         const broughtIn = configuration.FollowActivation === false && w === KWin.Workspace.activeWindow
@@ -2100,12 +2106,13 @@ KWin.SceneEffect {
             if (broughtIn || Logic.holdYields(was, now, screenRects, layoutBefore, [{ x: a.x, y: a.y, width: a.width, height: a.height }])) {
                 delete spotHolds[id];
             } else {
-                const h = Logic.holdStep(spotHolds[id], was, now, t, spotHoldCap);
+                const h = Logic.holdStep(spotHolds[id], was, now, t, spotHolds[id].cap || spotHoldCap);
                 if (h.hold) spotHolds[id] = h.hold; else delete spotHolds[id];
                 if (h.put) {
                     // A pull is KWin's, put back as it always was; only a plain move is counted as
                     // another restorer's in the login's line.
-                    if (!Logic.isPull(was, now, screenRects, layoutBefore)) noteHeld(w);
+                    if (h.hold.front) frontHeld++;
+                    else if (!Logic.isPull(was, now, screenRects, layoutBefore)) noteHeld(w);
                     return "hold";
                 }
             }
@@ -3627,6 +3634,7 @@ KWin.SceneEffect {
     }
     property var clickedWindow: null
     onPointerButtonsChanged: {
+        if (pointerButtons !== 0) deskTouchedAt = Date.now();
         if (pointerButtons === 0) {
             // One event-loop turn later: the release finishes its delivery to
             // the window under the pointer first, and the click publication
@@ -4390,6 +4398,9 @@ KWin.SceneEffect {
         // channel uses it so), but it is a second ask for a close that has
         // landed: its layout must not go on the undo stack a second time.
         const wasOpen = visible;
+        // The overview's commit is the hand's word on where every window is: a new window's hold is
+        // over. Not the quiet scene's (a grasp), which may come up on its own right after.
+        if (wasOpen && !quiet) for (const id in spotHolds) if (spotHolds[id].front) delete spotHolds[id];
         endSwitcher();
         finishEntryAnims();
         stopClickPan();
@@ -6964,9 +6975,45 @@ KWin.SceneEffect {
     // A new window opens where you are looking. KWin places a new window on a monitor, but a
     // script that restores positions (Remember Window Positions) or an app's own memory can put
     // it back at a spot from another day, which on an infinite plane is anywhere: the window
-    // opened somewhere nobody is looking. A new normal window still wholly off every monitor a
-    // moment after it appears (the restore has run by then) is centred on the monitor under
-    // the pointer. NewWindowsInView turns it off; a window on another activity is left alone.
+    // opened somewhere nobody is looking - or half on a monitor, or on the other one, which the
+    // rescue of windows wholly off every monitor let pass (2026-12-22: Brave moved -1320,1019 px
+    // 3 ms after it opened). So the canvas alone decides: a new window opens in the middle of the
+    // monitor under the pointer (Logic.frontSpot), placed as it is added, before it is first
+    // painted, and held there for a few seconds against a restorer's tries. Left where they are:
+    // a dialog or a window over another (KWin puts it on its owner), a game, a maximized, tiled
+    // or fullscreen window, a float, a window of an app with a home, one on another activity, one
+    // that appears under a held button (a browser tab torn off is in the hand), and a login's
+    // window with a spot to go back to. NewWindowsInView turns it off.
+    property int frontHeld: 0         // moves of a new window put back this session
+    property int frontPlaced: 0       // new windows put in front this session
+    property real deskTouchedAt: 0    // the last press of a button or opening of a launcher
+    // Remember Window Positions' tries: 12 s for a browser and a fallback 2 s later, doubled for
+    // its first two minutes. The cap lets a shortcut that moves a window (KZones) through on
+    // its insisting.
+    readonly property int frontHoldCap: 3
+    function frontHoldMs() { return loadedAt > 0 && Date.now() - loadedAt < 150000 ? 30000 : 16000; }
+    function placeInFront(w) {
+        if (configuration.NewWindowsInView === false || visible || pointerButtons !== 0) return false;
+        if (!isViewportWindow(w) || windowPinned(w) || !isPlaneWindow(w) || !spotKindOf(w) || appHomes[appKey(w)]) return false;
+        const c = cursorScreen(), s = screenAt(c.x, c.y) || KWin.Workspace.activeScreen;
+        if (!s) return false;
+        const a = KWin.Workspace.clientArea(KWin.Workspace.MaximizeArea, s, KWin.Workspace.currentDesktop);
+        const g = w.frameGeometry, taken = [], all = KWin.Workspace.stackingOrder;
+        if (!a || !(a.width > 0) || !(g.width > 0)) return false;
+        for (let i = 0; i < all.length; ++i) {
+            if (all[i] === w || !isCanvasWindow(all[i])) continue;
+            const f = all[i].frameGeometry;
+            taken.push({ x: f.x, y: f.y, width: f.width, height: f.height });
+        }
+        const p = Logic.frontSpot({ width: g.width, height: g.height }, { x: a.x, y: a.y, width: a.width, height: a.height }, taken, 32);
+        if (Math.abs(g.x - p.x) >= 1 || Math.abs(g.y - p.y) >= 1) {
+            dbg("newwindow", w.caption + " opened at (" + Math.round(g.x) + "," + Math.round(g.y) + "): put in front, on " + s.name);
+            setReal(w, Qt.rect(p.x, p.y, g.width, g.height));
+        }
+        if (!spotHolds[w.internalId]) frontPlaced++;
+        spotHolds[w.internalId] = { until: Date.now() + frontHoldMs(), n: 0, cap: frontHoldCap, front: true, w: g.width, h: g.height };
+        return true;
+    }
     property var newWindows: []
     function noteNewWindow(w) {
         // Only what bringNewWindowIntoView takes: a tooltip or a menu arriving every few hundred
@@ -6975,7 +7022,10 @@ KWin.SceneEffect {
         // Whether a login is bringing its app back is judged now, as it appears: the restore runs
         // after the clock, which a login's stream of windows can hold off for many seconds.
         noteAppStart(w);
-        spotPending[w.internalId] = { start: restoring() && Date.now() - (appStartAt[appKey(w)] || 0) <= spotStartMs };
+        // Not one the hand has just asked for: a press or a launcher in the seconds before.
+        const start = restoring() && Date.now() - (appStartAt[appKey(w)] || 0) <= spotStartMs
+            && Date.now() - deskTouchedAt > spotTouchMs && lastSpotsOf(appKey(w)).length > 0;
+        spotPending[w.internalId] = { start: start, front: !start && placeInFront(w) };
         newWindows.push(w);
         newWindowTimer.restart();
     }
@@ -6983,6 +7033,8 @@ KWin.SceneEffect {
         id: newWindowTimer
         interval: 900
         onTriggered: {
+            // Not over a slide: its scene writes every window where it lands.
+            if (effect.visible && effect.quiet) { newWindowTimer.restart(); return; }
             const list = effect.newWindows;
             effect.newWindows = [];
             for (let i = 0; i < list.length; ++i) effect.bringNewWindowIntoView(list[i]);
@@ -7032,6 +7084,17 @@ KWin.SceneEffect {
         // login brings every activity's windows back at once. Before the app's home, which is
         // where an app's new windows open, not where a login's old ones were.
         if (fresh && fresh.start && restoreSpot(w)) return;
+        // In front since it appeared: again when it has taken another size since (an app that
+        // restores its own, a restorer's) and no hand or state has ended the hold. One that could
+        // not be then (a slide was running, a login's window with no spot) goes there now, unless
+        // the hand has had it.
+        const held = spotHolds[w.internalId];
+        if (fresh && fresh.front) {
+            const f = w.frameGeometry;
+            if (held && held.front && (Math.abs(held.w - f.width) >= 1 || Math.abs(held.h - f.height) >= 1)) placeInFront(w);
+            return;
+        }
+        if (!handAt[w.internalId] && placeInFront(w)) return;
         if (!isViewportWindow(w) || windowPinned(w)) return;
         const home = appHomes[appKey(w)];
         if (home && !visible) {
@@ -7090,6 +7153,12 @@ KWin.SceneEffect {
     property var spotsHeldBy: ({})    // app key -> those moves, for the login's journal line
     property real loadedAt: 0
     readonly property int spotStartMs: 15000
+    readonly property int spotTouchMs: 10000
+    // The last session's windows (Logic.lastSessionSpots, read at load): the only records a login
+    // puts a window back to. Any record of the app would do before, days old or a popup's, so
+    // a login's window went wherever one had once been.
+    property var spotLast: []
+    function lastSpotsOf(key) { return (spotBook[key] || []).filter(function (r) { return spotLast.indexOf(r) >= 0; }); }
     // A login's apps came back 7 to 84 s after KWin started on the owner's last four logins.
     readonly property int spotLoginMs: 90000
     // Remember Window Positions' last try at a login is ~26 s after a browser's window appears.
@@ -7109,6 +7178,10 @@ KWin.SceneEffect {
         onTriggered: effect.spotSummary()
     }
     function spotSummary() {
+        // The login is over: what did not come back is a closed window from here on.
+        const own = ownedSpots();
+        for (let i = 0; i < spotLast.length; ++i) if (own.indexOf(spotLast[i]) < 0) delete spotLast[i].o;
+        spotLast = [];
         if (configuration.RestoreSpots === false) return;
         const by = Object.keys(spotsHeldBy).map(function (k) { return k + " " + spotsHeldBy[k]; }).join(", ");
         console.log("kwin-canvas spots: a login put back " + spotsRestored + " windows, held " + spotsHeld
@@ -7121,6 +7194,7 @@ KWin.SceneEffect {
         // A book from before Logic.spotKind may hold a game's spots: they are never used, so
         // they go at the next write rather than holding the book's places.
         for (const k in spotBook) if (Logic.isGameWindow({ cls: k })) delete spotBook[k];
+        spotLast = Logic.lastSessionSpots(spotBook, 30000);
         // What the config holds, so the next write goes out when the book above differs.
         spotsWritten = String(configuration.WindowSpots || "{}");
     }
@@ -7180,6 +7254,8 @@ KWin.SceneEffect {
             Object.assign(rec, n);
             rec.t = Date.now();
         }
+        // Open: what a reset leaves behind (lastSessionSpots).
+        rec.o = 1;
     }
     function spotsSave() {
         spotBook = Logic.spotTrim(spotBook, ownedSpots(), 8, 48);
@@ -7211,8 +7287,15 @@ KWin.SceneEffect {
         delete spotPending[id];
         delete spotHolds[id];
         // A menu or a tooltip closing writes nothing.
-        if (configuration.RestoreSpots === false || !spotWorthy(w, true)) { delete spotOwner[id]; return; }
+        const rec = spotOwner[id];
+        if (configuration.RestoreSpots === false || !spotWorthy(w, true)) {
+            // One that closes maximized keeps its last free spot, and is closed all the same.
+            if (rec) { delete rec.o; rec.t = Date.now(); if (configuration.RestoreSpots !== false) spotsSave(); }
+            delete spotOwner[id];
+            return;
+        }
         spotNote(w, true);
+        if (spotOwner[id]) delete spotOwner[id].o;
         delete spotOwner[id];
         spotsSave();
     }
@@ -7220,8 +7303,8 @@ KWin.SceneEffect {
     // around it, and a window put back off the screen waits there.
     function restoreSpot(w) {
         if (configuration.RestoreSpots === false || visible || windowPinned(w) || !isPlaneWindow(w) || !spotKindOf(w)) return false;
-        const key = appKey(w), list = spotBook[key];
-        if (!list || !list.length) return false;
+        const list = lastSpotsOf(appKey(w));
+        if (!list.length) return false;
         const g = w.frameGeometry, a = activityOf(w);
         const i = Logic.spotMatch(list, { c: String(w.caption || "").slice(0, 120), w: g.width, h: g.height, a: a }, ownedSpots());
         if (i < 0) return false;
@@ -7309,6 +7392,8 @@ KWin.SceneEffect {
         function onWindowActivated(w) {
             // When the last activation came, for the Perf lines (the tour reads focusAt).
             effect.lastActivationAt = Date.now();
+            // A launcher or a menu took the keys: what opens next is what the hand asks for there.
+            if (w && !w.deleted && !w.desktopWindow && !w.dock && /krunner|plasmashell/i.test(String(w.resourceClass))) effect.deskTouchedAt = Date.now();
             effect.noteFocusSettling();
             // The lit cluster follows the active window.
             effect.scheduleWeave();
@@ -7782,7 +7867,7 @@ KWin.SceneEffect {
             + " snaps=" + snapCatches
             + " throw=" + (lastThrow ? Math.round(lastThrow.dx) + "," + Math.round(lastThrow.dy) : "-")
             + " bookmarks=" + Object.keys(bookmarks).length + " spots=" + spotCount() + " restored=" + spotsRestored + " restoring=" + (restoring() ? 1 : 0)
-            + " held=" + spotsHeld
+            + " held=" + spotsHeld + " front=" + frontPlaced + " frontheld=" + frontHeld
             + " game=" + (gameMode ? 1 : 0)
             + " safe=" + (safeMode ? 1 : 0)
             + " cached=" + (viewCached ? 1 : 0)

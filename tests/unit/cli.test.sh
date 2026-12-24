@@ -406,6 +406,11 @@ lacks "spots: only the last login" "put back 2 windows"
 write_kwinrc "RestoreSpots=false"
 JOURNAL="$T/journal-spots" doctor
 has "spots: RestoreSpots off is said" "INFO  spots      RestoreSpots is off"
+lacks "spots: no other restorer, no warning" "Remember Window Positions"
+write_kwinrc "" true "rememberwindowpositionsEnabled=true"
+JOURNAL="$T/journal-spots" doctor
+has "spots: another restorer warns" "WARN  spots      the Remember Window Positions script is on"
+has "spots: and the login's line is still there" "OK    spots      a login put back 4 windows"
 write_kwinrc
 ck() { out=$(env PATH="$T/bin:$PATH" DOCTOR_PLUGIN_DIR="$PLUG" DOCTOR_KWIN_VERSION="${KWV:-6.8.0}" DOCTOR_JOURNAL_FILE="$1" bash "$CLI" check "${@:2}" 2>&1); rc=$?; }
 ck "$T/journal-none"

@@ -434,7 +434,7 @@ function spotKind(w) {
 // among equals the latest wins. A new window that shares none of them still takes the latest
 // spot: an app that opens one window at a time comes back where its last window was.
 function spotMatch(recs, cand, taken) {
-    let best = -1, bestScore = -1, bestT = -Infinity;
+    let best = -1, bestScore = -1, bestT = -Infinity, free = 0;
     for (let i = 0; i < (recs || []).length; ++i) {
         const r = recs[i];
         if (!r || (taken && taken.indexOf(r) >= 0)) continue;
@@ -444,8 +444,43 @@ function spotMatch(recs, cand, taken) {
         if (cand.a && r.a === cand.a) s += 1;
         const t = Number(r.t) || 0;
         if (s > bestScore || (s === bestScore && t > bestT)) { best = i; bestScore = s; bestT = t; }
+        ++free;
     }
-    return best;
+    // Neither the caption nor the size says which: with one record there is nothing to confuse it
+    // with, with several any pick is a guess, and a guess is a window at a random place.
+    return bestScore < 2 && free > 1 ? -1 : best;
+}
+
+// The records of the windows open when the last session ended, as a list: those still marked open
+// (o: a reset or a crash closed nothing) and those closed within graceMs of the book's last word
+// (a logout closes every window in its last seconds). A window closed earlier in the day is not
+// among them: its spot is history, not a place to put anything back.
+function lastSessionSpots(book, graceMs) {
+    const all = [];
+    let newest = 0;
+    for (const k in (book || {})) {
+        (book[k] || []).forEach(function (r) {
+            if (!r) return;
+            all.push(r);
+            newest = Math.max(newest, Number(r.t) || 0);
+        });
+    }
+    return all.filter(function (r) { return !!r.o || (Number(r.t) || 0) >= newest - graceMs; });
+}
+
+// Where a new window opens: the middle of area (the monitor under the pointer less its panels),
+// stepped down and right while its corner would sit on another window's, so a second window does
+// not hide the first. One larger than the area starts at the area's corner, its title bar in
+// reach. taken: the frames of the windows there. All { x, y, width, height }.
+function frontSpot(size, area, taken, step) {
+    const maxX = area.x + Math.max(0, area.width - size.width), maxY = area.y + Math.max(0, area.height - size.height);
+    let x = Math.round(area.x + Math.max(0, (area.width - size.width) / 2));
+    let y = Math.round(area.y + Math.max(0, (area.height - size.height) / 2));
+    const on = function () {
+        return (taken || []).some(function (r) { return Math.abs(r.x - x) < step / 2 && Math.abs(r.y - y) < step / 2; });
+    };
+    for (let i = 0; i < 8 && on() && x + step <= maxX && y + step <= maxY; ++i) { x += step; y += step; }
+    return { x: x, y: y };
 }
 
 // The hold on a window the book put back at a login, for one frame change the canvas did not write.
@@ -460,7 +495,7 @@ function holdStep(hold, was, now, t, cap) {
     if (!hold || !was || !now || t > hold.until) return { hold: null, put: false };
     if (Math.abs(now.x - was.x) < 1 && Math.abs(now.y - was.y) < 1) return { hold: hold, put: false };
     if (hold.n >= cap) return { hold: null, put: false };
-    return { hold: { until: hold.until, n: hold.n + 1 }, put: true };
+    return { hold: Object.assign({}, hold, { n: hold.n + 1 }), put: true };
 }
 
 // Whether a move of a held window ends the hold instead of being put back: KWin rescuing it from a
