@@ -52,11 +52,14 @@ the spot book put an app's window at any old record, matching or not. Now one ru
 window (`placeInFront`, `Logic.frontSpot`): the middle of the monitor under the pointer, held
 against restorers for 16 s. The book serves logins only, with the last session's windows only
 (`Logic.lastSessionSpots`), and never a window the hand just asked for (`deskTouchedAt`). `doctor`
-warns while Remember Window Positions is on. The hold ends at the overview's commit (`183` found
-it undoing one) and when KZones zones the window. The model is in
+warns while Remember Window Positions is on. The hold ends when the overview opens, when
+the canvas sizes the window (it had been undoing the canvas's own arranging: `212` failed once in
+eleven runs, with `frontheld=` at 10 before the scenario began) and when KZones zones the window. The model is in
 [architecture.md](architecture.md). Verified in the nest on 2026-12-23, each
 scenario in a fresh one: `10 20 116 146 170 183 206 212 216 226 231 232`, 120 pass, 0 fail (`20`'s
-two golden failures of the run before came from sharing a nest with `231`). Not verified: the
+two golden failures of the run before came from sharing a nest with `231`). With the hold's fix, on
+2026-12-24: `212` three times (12 pass each) and `10 20 116 146 183 206 213 216 226 231 232`, 119 pass,
+0 fail. Not verified: the
 live session, a real login, and KZones itself (its `zone` mark was read in its source, not run).
 
 **One failed scene load no longer costs the session (2026-12-23).** Live, at a login: `ui.qml`

@@ -60,6 +60,20 @@ run_scenario() {
     read -r x1 y _ <<<"$(frame_of OnScreen)"
     assert_eq "once the user had it, a move is its own" "$x1,$y" "40,60"
 
+    # The canvas's own resize of a window that just opened: a client commits a new size late, and the
+    # hold took that for a restorer's move and put the window back (2026-12-24).
+    run konsole --separate --nofork -p tabtitle=JustOpened -e sleep 300 >/dev/null
+    sleep 1.5
+    c state >/dev/null
+    local held0; held0=$(sget frontheld)
+    c open; sleep 0.8
+    c "placeby JustOpened 200 150 700 500"; sleep 0.8
+    c commit; sleep 1.0
+    read -r x1 y w <<<"$(frame_of JustOpened)"
+    assert_eq "a window arranged in the overview right after it opened stays there" "$x1,$y,$w" "200,150,700"
+    c state >/dev/null
+    assert_eq "and the hold did not fight the canvas" "$(sget frontheld)" "$held0"
+
     setcfg NewWindowsInView false
     park_on_open "StaysFar"
     run konsole --separate --nofork -p tabtitle=StaysFar -e sleep 300 >/dev/null
@@ -67,7 +81,7 @@ run_scenario() {
     read -r x _ _ <<<"$(frame_of StaysFar)"
     assert_eq "NewWindowsInView off leaves it far" "$x" 9000
 
-    kwinjs 'workspace.stackingOrder.forEach(function (x) { var c = String(x.caption); if (c.indexOf("FarAway") >= 0 || c.indexOf("OnScreen") >= 0 || c.indexOf("StaysFar") >= 0) x.closeWindow(); });' 1.0
+    kwinjs 'workspace.stackingOrder.forEach(function (x) { var c = String(x.caption); if (c.indexOf("FarAway") >= 0 || c.indexOf("OnScreen") >= 0 || c.indexOf("JustOpened") >= 0 || c.indexOf("StaysFar") >= 0) x.closeWindow(); });' 1.0
     kwriteconfig6 --file "$CONF/kwinrc" --group Effect-kwin-canvas --key NewWindowsInView --delete
     kwriteconfig6 --file "$CONF/kwinrc" --group Effect-kwin-canvas --key Verbose --delete
     c state >/dev/null

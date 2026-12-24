@@ -2010,6 +2010,10 @@ KWin.SceneEffect {
             if (rect.width === g.width && rect.height === g.height) {
                 if (pluginMove(w, rect.x, rect.y)) return;
                 if (rect.x !== g.x || rect.y !== g.y) noteLeftSpot(w, g);
+            } else if (spotHolds[w.internalId] && spotHolds[w.internalId].front) {
+                // A size is the client's to commit, and the frame changes only then, outside this
+                // write: a new window's hold would take the canvas's own move for a restorer's.
+                delete spotHolds[w.internalId];
             }
             w.frameGeometry = rect;
         } finally { selfWriting--; }
@@ -4442,9 +4446,6 @@ KWin.SceneEffect {
         // channel uses it so), but it is a second ask for a close that has
         // landed: its layout must not go on the undo stack a second time.
         const wasOpen = visible;
-        // The overview's commit is the hand's word on where every window is: a new window's hold is
-        // over. Not the quiet scene's (a grasp), which may come up on its own right after.
-        if (wasOpen && !quiet) for (const id in spotHolds) if (spotHolds[id].front) delete spotHolds[id];
         endSwitcher();
         finishEntryAnims();
         stopClickPan();
@@ -7190,6 +7191,12 @@ KWin.SceneEffect {
     property var spotBook: ({})
     property var spotOwner: ({})      // internalId -> the record that window writes
     property var spotPending: ({})    // internalId -> { start } for a new window until its restore runs
+    // In the overview the hand decides where every window is, so a new window's hold ends as it
+    // opens. The quiet scene (a slide, a grasp) is not the overview.
+    readonly property bool overviewOpen: visible && !quiet
+    onOverviewOpenChanged: {
+        if (overviewOpen) for (const id in spotHolds) if (spotHolds[id].front) delete spotHolds[id];
+    }
     property var spotHolds: ({})      // internalId -> { until, n } for a window put back, while held
     property var appStartAt: ({})     // app key -> when its latest start began
     property string spotsWritten: ""

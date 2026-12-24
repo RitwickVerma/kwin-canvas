@@ -1572,8 +1572,10 @@ stepped 32 px off a window whose corner is there (`Logic.frontSpot`). It is writ
 is added, before its first paint, then again 900 ms later if the window has taken another size, and
 held like a login's window for 16 s (30 s in the first two and a half minutes, the script's login
 boost), at most three times, so a shortcut that moves a window gets through on its insisting; the
-overview's commit ends it, the hand having had its say on every window, and so does KZones putting
-the window in a zone (it sets `zone` on the window before it writes the frame). The
+hold ends when the overview opens, where the hand decides, and when the canvas itself sizes the
+window (the client commits a size late, and that read as somebody else's move: the hold undid the
+canvas's own arranging, up to three times a window). KZones putting the window in a zone ends it
+too (it sets `zone` on the window before it writes the frame). The
 state's `front=` counts the windows and `frontheld=` the moves put back. Left alone: a dialog or
 any window over another, a game, a maximized, tiled or fullscreen window, a float, an app with a
 home, another activity's window, and one that appears under a held button (a torn-off tab is in the
