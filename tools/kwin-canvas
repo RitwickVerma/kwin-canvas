@@ -884,7 +884,7 @@ qml_errors() {
     fi
     printf '%s\n' "$src" | grep -aE "kwin-canvas[^ /]*/contents/ui/[A-Za-z]+\.(qml|js)[^ ]*:[0-9]+(:[0-9]+)?: " \
         | grep -aE "is not a type|Error|Binding loop|is not defined|Cannot assign|Unable to assign|not available" \
-        | sed -E 's#^.*/kwin-canvas-decoration/contents/ui/#decoration #; s#^.*/kwin-canvas-ground/contents/ui/#wallpaper #; s#^.*/kwin-canvas/contents/ui/#effect #; s#\?rev=[0-9]+##' \
+        | sed -E 's#^.*/kwin-canvas-decoration/contents/ui/#decoration #; s#^.*/kwin-canvas-ground/contents/ui/#wallpaper #; s#^.*/kwin-canvas/contents/ui/#effect #; s#\?rev=[0-9.]+##' \
         | sort -u | awk 'NR == 1 { first = $0 } END { if (NR) print NR " " first }'
 }
 # doctor_spots: the spot book's last login, from the one line the effect writes once a login's

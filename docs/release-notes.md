@@ -8,6 +8,9 @@ float, dodge and snap; two monitors share one plane; a panel decor, a map widget
 decoration come with it; and `kwin-canvas doctor` and `setup` keep the install and KDE's settings
 honest. The lines below are the detail, newest first.
 
+- One failed load no longer shuts the canvas until you log out. When its scene fails to load, the
+  canvas tries again by itself after 1, 10 and 60 seconds, and only a scene that keeps failing
+  leaves it closed.
 - New windows open in front of you: in the middle of the monitor your pointer is on, a step off
   the last one, and they stay there when a script such as Remember Window Positions tries to move
   them to an old spot. Remembered places are now used for one thing, putting a login's windows

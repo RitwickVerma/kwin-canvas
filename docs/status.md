@@ -59,6 +59,13 @@ scenario in a fresh one: `10 20 116 146 170 183 206 212 216 226 231 232`, 120 pa
 two golden failures of the run before came from sharing a nest with `231`). Not verified: the
 live session, a real login, and KZones itself (its `zone` mark was read in its source, not run).
 
+**One failed scene load no longer costs the session (2026-12-23).** Live, at a login: `ui.qml`
+loaded, and 2 s later the same file failed with "Grip is not a type" (its own inline component; the
+only case in the journal's 45 days), and safe mode kept the canvas shut until a relogin. Why Qt
+failed is not known and it was not reproduced. Now the scene is compiled again out of sight after
+1, 10 and 60 s under a new URL (`trySceneAgain`), and the first that compiles ends safe mode.
+Scenario `213` breaks the file and mends it: 13 pass, 0 fail (2026-12-24). Not verified: live.
+
 **A bug-fix drive (2026-12-03).** The owner: "I think there are many bugs still and you need a
 bugfix drive". The live journal of this boot and the three before had no QML or JS error from the
 effect, so five read-only reviews went over the code by part (the frame authority and the spot
