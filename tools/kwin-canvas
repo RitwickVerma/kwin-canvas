@@ -269,7 +269,9 @@ doctor_session() {
     local data=$1 cfg=$2 kstart pstart ui_m ui_dir hot kwinrc_m plug f newest
     kstart=$(session_start KWIN)
     pstart=$(session_start PLASMA)
-    ui_dir="$data/kwin/effects/kwin-canvas/contents/ui"
+    # The copy KWin loads: the user's, else a system install's (installed_dir), as the installed
+    # lines read it; the user's path alone called a system install "not installed".
+    ui_dir="$(installed_dir "$data" kwin/effects/kwin-canvas)/contents/ui"
     if [ -z "$kstart" ]; then
         verdict WARN session "KWin is not running (or not answering on $DBUS_SESSION_BUS_ADDRESS): staleness not checked"
     else
@@ -306,8 +308,8 @@ doctor_session() {
     if [ -z "$pstart" ]; then
         verdict WARN session "plasmashell is not running: applet and wallpaper staleness not checked"
     else
-        newest=$(newest_mtime "$data/plasma/plasmoids/org.kde.kwin.canvas.toggle")
-        newest=$(printf '%s\n%s\n%s\n%s\n' "${newest:-0}" "$(newest_mtime "$data/plasma/plasmoids/org.kde.kwin.canvas.decor")" "$(newest_mtime "$data/plasma/plasmoids/org.kde.kwin.canvas.map")" "$(newest_mtime "$data/plasma/wallpapers/kwin-canvas-ground")" | sort -n | tail -n 1)
+        newest=$(newest_mtime "$(installed_dir "$data" plasma/plasmoids/org.kde.kwin.canvas.toggle)")
+        newest=$(printf '%s\n%s\n%s\n%s\n' "${newest:-0}" "$(newest_mtime "$(installed_dir "$data" plasma/plasmoids/org.kde.kwin.canvas.decor)")" "$(newest_mtime "$(installed_dir "$data" plasma/plasmoids/org.kde.kwin.canvas.map)")" "$(newest_mtime "$(installed_dir "$data" plasma/wallpapers/kwin-canvas-ground)")" | sort -n | tail -n 1)
         if [ "${newest:-0}" -gt "$pstart" ]; then
             verdict WARN session "an applet or the ground wallpaper is newer than plasmashell: restart plasmashell (kquitapp6 plasmashell; kstart plasmashell) or relogin"
         else
@@ -739,6 +741,7 @@ doctor() {
     doctor_ladder "$home/.config"
     doctor_enabled "$home/.config"
     doctor_frames
+    doctor_spots "$home/.local/share" "$home/.config"
     doctor_qml
     echo "kwin-canvas doctor: $DOCTOR_OK ok, $DOCTOR_WARN warn, $DOCTOR_FAIL fail"
     [ "$DOCTOR_FAIL" -eq 0 ]
@@ -884,6 +887,29 @@ qml_errors() {
         | sed -E 's#^.*/kwin-canvas-decoration/contents/ui/#decoration #; s#^.*/kwin-canvas-ground/contents/ui/#wallpaper #; s#^.*/kwin-canvas/contents/ui/#effect #; s#\?rev=[0-9]+##' \
         | sort -u | awk 'NR == 1 { first = $0 } END { if (NR) print NR " " first }'
 }
+# doctor_spots: the spot book's last login, from the one line the effect writes once a login's
+# putting back is over ("kwin-canvas spots: a login put back N windows, held M moves by another
+# restorer (app M), book K spots"). Held moves are the book doing its job against a script that
+# restores screen spots after it (Remember Window Positions); said, not counted as a problem.
+# DOCTOR_JOURNAL_FILE reads a saved dump instead.
+doctor_spots() {
+    local src line
+    if [ "$(ini_get "$2/kwinrc" Plugins rememberwindowpositionsEnabled false)" = true ]; then
+        verdict WARN spots "the Remember Window Positions script is on: it moves windows to old screen spots, which on the plane are elsewhere; the canvas holds its windows against it, and turning it off (System Settings > Window Management > KWin Scripts) ends the tug"
+    fi
+    if [ "$(ini_get "$2/kwinrc" Effect-kwin-canvas RestoreSpots true)" = false ]; then
+        verdict INFO spots "RestoreSpots is off: windows open where KDE places them after a login"; return
+    fi
+    if [ -n "${DOCTOR_JOURNAL_FILE:-}" ]; then src=$(cat "$DOCTOR_JOURNAL_FILE" 2>/dev/null)
+    elif command -v journalctl >/dev/null 2>&1; then src=$(journalctl --user -b -g "kwin-canvas spots: " -o cat --no-pager 2>/dev/null)
+    fi
+    line=$(printf '%s\n' "$src" | grep -a "kwin-canvas spots: " | tail -1 | sed 's/.*kwin-canvas spots: //')
+    if [ -z "$line" ]; then
+        verdict INFO spots "no login summary since boot (the effect writes one 135 s after it loads)"; return
+    fi
+    verdict OK spots "$line"
+}
+
 doctor_qml() {
     local e n first
     e=$(qml_errors)
@@ -1025,7 +1051,10 @@ LIST
     fi
     if [ $changed -gt 0 ] && [ -z "${SETUP_NO_RECONFIGURE:-}" ]; then
         qdbus6 org.kde.KWin /KWin org.kde.KWin.reconfigure >/dev/null 2>&1
-        echo "kwin-canvas setup: $changed changed, KWin reloaded its settings"
+        # KWin's reconfigure does not reach an effect's own settings (the corners above): the
+        # effect is asked to read them again itself.
+        qdbus6 org.kde.KWin /Effects org.kde.kwin.Effects.reconfigureEffect kwin-canvas >/dev/null 2>&1
+        echo "kwin-canvas setup: $changed changed, KWin and the canvas reloaded their settings"
     else
         echo "kwin-canvas setup: $changed changed"
     fi

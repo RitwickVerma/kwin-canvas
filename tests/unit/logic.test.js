@@ -940,7 +940,9 @@ ok("an overlap is zero apart", L.clusterDist(rect(1, 0, 0, 200, 200), rect(2, 10
     ok("spotMatch: the same activity breaks the tie between two sizes alike",
         L.spotMatch(recs, { c: "Downloads — Dolphin", w: 1200, h: 700, a: "A" }, []) === 0);
     ok("spotMatch: among equals the latest wins",
-        L.spotMatch(recs, { c: "x", w: 10, h: 10, a: "C" }, []) === 1);
+        L.spotMatch(recs, { c: "x", w: 1200, h: 700, a: "C" }, []) === 2);
+    ok("spotMatch: several records and neither the caption nor the size says which: none",
+        L.spotMatch(recs, { c: "x", w: 10, h: 10, a: "A" }, []) === -1);
     ok("spotMatch: a record a window owns is taken",
         L.spotMatch(recs, { c: "Home — Dolphin", w: 1200, h: 700, a: "A" }, [recs[0]]) === 2);
     ok("spotMatch: every record taken, nothing", L.spotMatch(recs, { c: "Home — Dolphin", w: 1, h: 1, a: "A" }, recs) === -1);
@@ -961,6 +963,93 @@ ok("an overlap is zero apart", L.clusterDist(rect(1, 0, 0, 200, 200), rect(2, 10
     const t2 = L.spotTrim(apps, [apps.a0[0]], 8, 3);
     ok("spotTrim: past maxApps the oldest apps with nothing open go",
         Object.keys(t2).sort().join() === "a0,a3,a4");
+
+    // A browser's popups, a record each, pushed its main window's record out of the eight (the
+    // owner's book, 2026-12-03: Brave's eight were a new tab, three picture-in-pictures, two sign-in
+    // popups at one spot and two callback popups). A record that repeats a newer or an owned one
+    // goes first.
+    ok("spotSame: one caption, size, activity and spot is one record",
+        L.spotSame(S("Sign in", -20555, 3367, 610, 764, "A", 2), S("Sign in", -20540, 3390, 604, 770, "A", 1)) === true);
+    ok("spotSame: another spot is another record",
+        L.spotSame(S("Sign in", -20555, 3367, 610, 764, "A", 2), S("Sign in", -22297, 3592, 610, 764, "A", 1)) === false);
+    ok("spotSame: another activity or size is another record",
+        L.spotSame(S("k", 0, 0, 600, 400, "A", 2), S("k", 0, 0, 600, 400, "B", 1)) === false
+        && L.spotSame(S("k", 0, 0, 600, 400, "A", 2), S("k", 0, 0, 640, 400, "A", 1)) === false);
+    ok("spotSame: nothing is the same as nothing", L.spotSame(null, S("k", 0, 0, 1, 1, "A", 1)) === false);
+    const main = S("Tabs - Brave", -24000, 2400, 2111, 998, "A", 10);
+    const brave = [main];
+    for (let i = 0; i < 4; ++i) brave.push(S("Sign in - Brave", -20555, 3367, 610, 764, "A", 20 + i));
+    for (let i = 0; i < 4; ++i) brave.push(S("Picture in picture", -20353, 3367 + i * 5, 409, 230, "A", 30 + i));
+    const t3 = L.spotTrim({ brave: brave }, [], 8, 10);
+    ok("spotTrim: repeats of a popup are one record, and the main window's stays",
+        t3.brave.length === 3 && t3.brave.indexOf(main) >= 0);
+    ok("spotTrim: the newest of the repeats is the one kept",
+        t3.brave.indexOf(brave[4]) >= 0 && t3.brave.indexOf(brave[8]) >= 0 && t3.brave.indexOf(brave[1]) < 0);
+    const open = S("Picture in picture", -20353, 3367, 409, 230, "A", 1);
+    const t4 = L.spotTrim({ brave: [open, S("Picture in picture", -20350, 3370, 409, 230, "A", 99)] }, [open], 8, 10);
+    ok("spotTrim: a closed window's record where an open one of its kind stands goes",
+        t4.brave.length === 1 && t4.brave[0] === open);
+
+    // The hold on a window the book put back at a login (Remember Window Positions moves it again
+    // a second later, and a browser's ~26 s later).
+    const F = function (x, y, w, h) { return { x: x, y: y, width: w, height: h }; };
+    const h0 = { until: 45000, n: 0 };
+    const s1 = L.holdStep(h0, F(-3000, 200, 800, 600), F(400, 300, 800, 600), 1000, 6);
+    ok("holdStep: a move by another restorer is put back", s1.put === true && s1.hold.n === 1 && s1.hold.until === 45000);
+    ok("holdStep: off the screen to off the screen too (KWin's rule never does that)",
+        L.holdStep(h0, F(-3000, 200, 800, 600), F(-9000, 900, 800, 600), 1000, 6).put === true);
+    ok("holdStep: a move with a new size: the place is put back (the size is the app's)",
+        L.holdStep(h0, F(-3000, 200, 800, 600), F(400, 300, 1200, 700), 1000, 6).put === true);
+    const s2 = L.holdStep(h0, F(-3000, 200, 800, 600), F(-3000, 200, 1200, 700), 1000, 6);
+    ok("holdStep: a resize in place is the app's own, and the hold stays", s2.put === false && s2.hold === h0);
+    const s3 = L.holdStep(h0, F(-3000, 200, 800, 600), F(400, 300, 800, 600), 45001, 6);
+    ok("holdStep: once over, a move is the window's", s3.put === false && s3.hold === null);
+    const s4 = L.holdStep({ until: 45000, n: 6 }, F(-3000, 200, 800, 600), F(400, 300, 800, 600), 1000, 6);
+    ok("holdStep: something that never gives way wins after cap put-backs", s4.put === false && s4.hold === null);
+    ok("holdStep: no hold, nothing put back", L.holdStep(null, F(0, 0, 1, 1), F(5, 5, 1, 1), 0, 6).put === false);
+
+    // The switcher's pick.
+    const area1 = { x: 0, y: 40, width: 2560, height: 1400 };
+    const fs = function (w, h, taken) { const p = L.frontSpot({ width: w, height: h }, area1, taken, 32); return p.x + "," + p.y; };
+    ok("frontSpot: the middle of the area", fs(800, 600, []) === "880,440");
+    ok("frontSpot: stepped off a window that sits there", fs(800, 600, [{ x: 880, y: 440 }]) === "912,472");
+    ok("frontSpot: and off the one stepped before it", fs(800, 600, [{ x: 880, y: 440 }, { x: 912, y: 472 }]) === "944,504");
+    ok("frontSpot: larger than the area starts at its corner", fs(3000, 2000, []) === "0,40");
+    ok("frontSpot: never stepped out of the area", fs(2550, 1390, [{ x: 5, y: 45 }]) === "5,45");
+    const bk = { a: [{ t: 1000, o: 1 }, { t: 2000 }], b: [{ t: 100000 }, { t: 90000 }], c: [null] };
+    const ls = L.lastSessionSpots(bk, 30000);
+    ok("lastSessionSpots: open at a reset, and closed with the logout; not one closed earlier",
+        ls.length === 3 && ls.indexOf(bk.a[0]) >= 0 && ls.indexOf(bk.a[1]) < 0 && ls.indexOf(bk.b[1]) >= 0);
+    ok("lastSessionSpots: an empty book", L.lastSessionSpots(undefined, 1).length === 0);
+    ok("spotMatch: one record is taken whatever it says", L.spotMatch([{ c: "a", w: 9, h: 9, a: "A", t: 1 }], { c: "b", w: 500, h: 500, a: "B" }, []) === 0);
+    ok("switcherIndex: active first, one step is the window used before it", L.switcherIndex(3, true, 1) === 1);
+    ok("switcherIndex: active first, one step back is the oldest", L.switcherIndex(3, true, -1) === 2);
+    ok("switcherIndex: active first, steps wrap", L.switcherIndex(3, true, 4) === 1 && L.switcherIndex(3, true, -4) === 2);
+    ok("switcherIndex: no active window, one step is the pool's first", L.switcherIndex(3, false, 1) === 0);
+    ok("switcherIndex: no active window, one step back is the pool's last (was its second last)", L.switcherIndex(3, false, -1) === 2);
+    ok("switcherIndex: no active window, two windows: forward and back differ", L.switcherIndex(2, false, 1) === 0 && L.switcherIndex(2, false, -1) === 1);
+    ok("switcherIndex: an empty pool", L.switcherIndex(0, true, 1) === -1);
+
+    // What ends a hold instead of meeting it.
+    const mon = [F(0, 0, 2560, 1440)], area = [F(0, 40, 2560, 1400)];
+    ok("holdYields: a restorer's move off the screen is held",
+        L.holdYields(F(300, 200, 800, 600), F(-3000, 200, 800, 600), mon, null, area) === false);
+    ok("holdYields: a restorer's move with a new size is held",
+        L.holdYields(F(300, 200, 800, 600), F(500, 300, 1200, 700), mon, null, area) === false);
+    ok("holdYields: a maximize (the area's rect, before KWin flips the flag) ends it",
+        L.holdYields(F(300, 200, 800, 600), F(0, 40, 2560, 1400), mon, null, area) === true);
+    ok("holdYields: a vertical maximize ends it",
+        L.holdYields(F(300, 200, 800, 600), F(300, 40, 800, 1400), mon, null, area) === true);
+    ok("holdYields: a horizontal maximize ends it",
+        L.holdYields(F(300, 200, 800, 600), F(0, 200, 2560, 600), mon, null, area) === true);
+    ok("holdYields: a fullscreen (the monitor's rect) ends it",
+        L.holdYields(F(300, 200, 800, 600), F(0, 0, 2560, 1440), mon, null, area) === true);
+    ok("holdYields: a window already the area's width moved without a resize is held",
+        L.holdYields(F(0, 200, 2560, 600), F(-3000, 200, 2560, 600), mon, null, area) === false);
+    ok("holdYields: KWin rescuing a window from a monitor that went ends it",
+        L.holdYields(F(2900, 200, 800, 600), F(300, 200, 800, 600), mon, [F(0, 0, 2560, 1440), F(2560, 0, 1920, 1080)], area) === true);
+    ok("holdYields: a move from a spot out of reach before too is held",
+        L.holdYields(F(9000, 200, 800, 600), F(300, 200, 800, 600), mon, [F(0, 0, 2560, 1440), F(2560, 0, 1920, 1080)], area) === false);
 }
 
 // ---- the census: every function of logic.js is called by a test above ----

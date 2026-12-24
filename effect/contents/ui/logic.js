@@ -188,6 +188,17 @@ function blurParts(rects, width, height) {
     return (rects || []).map(function (r) { return [r[0] / w, r[1] / h, r[2] / w, r[3] / h]; });
 }
 
+// ---- the switcher ------------------------------------------------------------
+// The index the switcher's steps land on in a pool of n windows ordered by last use. With the
+// active window first (activeFirst), one step is the window used before it; without it (the
+// desktop or a panel has the focus) the first step forward is the pool's first and the first step
+// back its last, as a task switcher's. steps may be negative and larger than n.
+function switcherIndex(n, activeFirst, steps) {
+    if (n <= 0) return -1;
+    const k = activeFirst ? steps : steps > 0 ? steps - 1 : steps;
+    return ((k % n) + n) % n;
+}
+
 // ---- frame authority: the pure half -----------------------------------------
 // KWin keeps a window reachable: at least 100 px of its width (or all of a narrower window) over
 // a monitor, and its top edge from the monitor's top down to 28 px above its bottom (measured on
@@ -423,7 +434,7 @@ function spotKind(w) {
 // among equals the latest wins. A new window that shares none of them still takes the latest
 // spot: an app that opens one window at a time comes back where its last window was.
 function spotMatch(recs, cand, taken) {
-    let best = -1, bestScore = -1, bestT = -Infinity;
+    let best = -1, bestScore = -1, bestT = -Infinity, free = 0;
     for (let i = 0; i < (recs || []).length; ++i) {
         const r = recs[i];
         if (!r || (taken && taken.indexOf(r) >= 0)) continue;
@@ -433,14 +444,90 @@ function spotMatch(recs, cand, taken) {
         if (cand.a && r.a === cand.a) s += 1;
         const t = Number(r.t) || 0;
         if (s > bestScore || (s === bestScore && t > bestT)) { best = i; bestScore = s; bestT = t; }
+        ++free;
     }
-    return best;
+    // Neither the caption nor the size says which: with one record there is nothing to confuse it
+    // with, with several any pick is a guess, and a guess is a window at a random place.
+    return bestScore < 2 && free > 1 ? -1 : best;
+}
+
+// The records of the windows open when the last session ended, as a list: those still marked open
+// (o: a reset or a crash closed nothing) and those closed within graceMs of the book's last word
+// (a logout closes every window in its last seconds). A window closed earlier in the day is not
+// among them: its spot is history, not a place to put anything back.
+function lastSessionSpots(book, graceMs) {
+    const all = [];
+    let newest = 0;
+    for (const k in (book || {})) {
+        (book[k] || []).forEach(function (r) {
+            if (!r) return;
+            all.push(r);
+            newest = Math.max(newest, Number(r.t) || 0);
+        });
+    }
+    return all.filter(function (r) { return !!r.o || (Number(r.t) || 0) >= newest - graceMs; });
+}
+
+// Where a new window opens: the middle of area (the monitor under the pointer less its panels),
+// stepped down and right while its corner would sit on another window's, so a second window does
+// not hide the first. One larger than the area starts at the area's corner, its title bar in
+// reach. taken: the frames of the windows there. All { x, y, width, height }.
+function frontSpot(size, area, taken, step) {
+    const maxX = area.x + Math.max(0, area.width - size.width), maxY = area.y + Math.max(0, area.height - size.height);
+    let x = Math.round(area.x + Math.max(0, (area.width - size.width) / 2));
+    let y = Math.round(area.y + Math.max(0, (area.height - size.height) / 2));
+    const on = function () {
+        return (taken || []).some(function (r) { return Math.abs(r.x - x) < step / 2 && Math.abs(r.y - y) < step / 2; });
+    };
+    for (let i = 0; i < 8 && on() && x + step <= maxX && y + step <= maxY; ++i) { x += step; y += step; }
+    return { x: x, y: y };
+}
+
+// The hold on a window the book put back at a login, for one frame change the canvas did not write.
+// Another restorer runs after the canvas's: Remember Window Positions moves a window once more a
+// second after it appears, and a browser's windows about 26 s after (its login boost: 24 tries of a
+// second), each to the screen spot it kept as the app closed, which on the plane is elsewhere. The
+// move is neither KWin's rule nor a hand, so it was adopted and the login's spot lost. hold:
+// { until (ms), n (put-backs so far) } or null; was, now: the frames; t: ms; cap: the put-backs
+// before it gives way (a rule that forces a place never stops). A resize in place is the app's own.
+// Returns { hold: the hold to keep, null once it is over; put: whether to put the window back }.
+function holdStep(hold, was, now, t, cap) {
+    if (!hold || !was || !now || t > hold.until) return { hold: null, put: false };
+    if (Math.abs(now.x - was.x) < 1 && Math.abs(now.y - was.y) < 1) return { hold: hold, put: false };
+    if (hold.n >= cap) return { hold: null, put: false };
+    return { hold: Object.assign({}, hold, { n: hold.n + 1 }), put: true };
+}
+
+// Whether a move of a held window ends the hold instead of being put back: KWin rescuing it from a
+// monitor that went (in reach of the layout before, not of this one), or a resize that fills one of
+// the areas (the window's maximize area) or a monitor across or down from its edge - a maximize or
+// a fullscreen, whose geometry KWin applies before it flips the flag. monitorsBefore may be null.
+function holdYields(was, now, monitorsNow, monitorsBefore, areas) {
+    if (!was || !now) return false;
+    if (!inReach(was, monitorsNow) && inReach(was, monitorsBefore || [])) return true;
+    if (Math.abs(now.width - was.width) <= 1 && Math.abs(now.height - was.height) <= 1) return false;
+    const all = (areas || []).concat(monitorsNow);
+    for (let i = 0; i < all.length; ++i) {
+        const a = all[i];
+        if (Math.abs(now.x - a.x) <= 1 && Math.abs(now.width - a.width) <= 1) return true;
+        if (Math.abs(now.y - a.y) <= 1 && Math.abs(now.height - a.height) <= 1) return true;
+    }
+    return false;
+}
+
+// Whether two records say the same thing: the same caption, size (within 8 px) and activity, at
+// the same spot (within 32 px). A sign-in popup shown twice, or a window closed where an open one of
+// the same kind stands.
+function spotSame(p, q) {
+    return !!p && !!q && p.c === q.c && p.a === q.a && Math.abs(p.w - q.w) <= 8 && Math.abs(p.h - q.h) <= 8
+        && Math.abs(p.x - q.x) <= 32 && Math.abs(p.y - q.y) <= 32;
 }
 
 // The book cut to its bounds, as a new book holding the same record objects (the windows that own
 // them keep writing into them). Per app, the owned records (windows open now) are all kept and the
-// rest by recency up to perApp in all; past maxApps apps, the apps with no window open and the
-// oldest last change go first.
+// rest by recency up to perApp in all, less those that repeat a newer or an owned one (spotSame):
+// a browser's popups, each a record of its own, had pushed its main window's record out of the
+// eight. Past maxApps apps, the apps with no window open and the oldest last change go first.
 function spotTrim(book, owned, perApp, maxApps) {
     const own = owned || [];
     const newest = function (list) { let t = 0; for (let i = 0; i < list.length; ++i) t = Math.max(t, Number(list[i].t) || 0); return t; };
@@ -450,8 +537,14 @@ function spotTrim(book, owned, perApp, maxApps) {
     for (let k = 0; k < keys.length; ++k) {
         const list = (book[keys[k]] || []).filter(function (r) { return r && Number.isFinite(r.x) && Number.isFinite(r.y); });
         const mine = list.filter(function (r) { return own.indexOf(r) >= 0; });
-        const rest = list.filter(function (r) { return own.indexOf(r) < 0; })
-            .sort(function (p, q) { return (Number(q.t) || 0) - (Number(p.t) || 0); });
+        const rest = [];
+        list.filter(function (r) { return own.indexOf(r) < 0; })
+            .sort(function (p, q) { return (Number(q.t) || 0) - (Number(p.t) || 0); })
+            .forEach(function (r) {
+                const seen = mine.concat(rest);
+                for (let i = 0; i < seen.length; ++i) if (spotSame(seen[i], r)) return;
+                rest.push(r);
+            });
         const out = mine.concat(rest.slice(0, Math.max(0, perApp - mine.length)));
         if (!out.length) continue;
         kept[keys[k]] = out;

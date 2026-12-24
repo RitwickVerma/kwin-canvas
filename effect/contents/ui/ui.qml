@@ -67,7 +67,14 @@ Item {
             // press, and with it the record of the button being down.
             readonly property bool portal: active && (centroid.pressedButtons & effect.portalButtons) !== 0
             onPortalChanged: grip.viewItem.portalDrags += portal ? 1 : -1
-            Component.onDestruction: if (portal) grip.viewItem.portalDrags -= 1
+            // A delegate rebuilt mid-drag (a window came or went, two clusters merged) takes its
+            // handler with it, and onActiveChanged never runs: the drag ends here, or the gesture
+            // count stayed up (the next commit waited for a hand that had gone, 5 s) and the drag's
+            // set stayed the hand's (carry, arrange and undo skipped those windows).
+            Component.onDestruction: {
+                if (portal) grip.viewItem.portalDrags -= 1;
+                if (active) effect.dropGesture();
+            }
             property point last: Qt.point(0, 0)
             onActiveChanged: {
                 effect.sceneGestures += active ? 1 : -1;
@@ -488,19 +495,22 @@ Item {
         // their indentation across the wrapper: it is a scope, not a
         // lexical one.)
         // The desk of a monitor the overview is not open on: every window at its real place.
+        // A count model, read through the table as the main window delegates do: an array model
+        // hands each delegate a copy of its entry, which a move or resize on that monitor never
+        // reached, so its desk kept the window at its old place and size.
         Repeater {
-            model: view.replica ? effect.entries : []
+            model: view.replica ? effect.entries.length : 0
             delegate: KWin.WindowThumbnail {
-                required property var modelData
-                readonly property var e: modelData
+                required property int index
+                readonly property var e: { effect.revision; return effect.entries[index] || null; }
                 // Only what KWin shows on that monitor: the current activity's windows.
-                readonly property bool shown: !e.window.deleted && e.activity === effect.currentActivity
+                readonly property bool shown: !!e && !e.window.deleted && e.activity === effect.currentActivity
                 client: shown ? e.window : null
                 visible: shown
-                x: { effect.revision; return e.frameX - view.sg.x; }
-                y: { effect.revision; return e.frameY - view.sg.y; }
-                width: { effect.revision; return e.width; }
-                height: { effect.revision; return e.height; }
+                x: { effect.revision; return e ? e.frameX - view.sg.x : 0; }
+                y: { effect.revision; return e ? e.frameY - view.sg.y : 0; }
+                width: { effect.revision; return e ? e.width : 0; }
+                height: { effect.revision; return e ? e.height : 0; }
             }
         }
         Item {
@@ -1019,7 +1029,7 @@ Item {
                     opacity: thumb.frameTex ? 0 : 1
                     layer.enabled: effect.visible && thumb.cornerR > 0 && !thumb.frameTex
                     layer.smooth: true
-                    layer.textureSize: Qt.size(Math.ceil(thumb.entry.width * Screen.devicePixelRatio), Math.ceil(thumb.entry.height * Screen.devicePixelRatio))
+                    layer.textureSize: { effect.revision; return Qt.size(Math.ceil(thumb.entry.width * Screen.devicePixelRatio), Math.ceil(thumb.entry.height * Screen.devicePixelRatio)); }
                     layer.effect: ShaderEffect {
                         property vector4d frameRect: Qt.vector4d(0, 0, 1, 1)
                         property size itemSize: Qt.size(width, height)
@@ -1552,6 +1562,9 @@ Item {
 
         Keys.onPressed: (event) => {
             const k = event.key;
+            // The farewell's 170 ms: the canvas has committed (or cancelled), and a key here moved
+            // the camera of a scene about to go, which the next open took for the desk's.
+            if (effect.closing) { event.accepted = true; return; }
             // The search takes every key while it runs (the functions live on the effect;
             // a hot reload swaps this file and not the effect, which may predate them).
             if (effect.searchActive && effect.searchKey && effect.searchKey(k, event.text, event.modifiers)) { event.accepted = true; return; }
@@ -1717,10 +1730,12 @@ Item {
                             readonly property var e: effect.entries[index]
                             readonly property bool mine: view.screen === (effect.chromeScr || effect.primaryScreen)
                             // The window in global screen coordinates, at the camera.
-                            readonly property real gx: e ? (e.x - effect.viewX) * effect.zoom : 0
-                            readonly property real gy: e ? (e.y - effect.viewY) * effect.zoom : 0
-                            readonly property real gw: e ? e.width * effect.zoom : 0
-                            readonly property real gh: e ? e.height * effect.zoom : 0
+                            // The entry is the same object after a move (Tidy, undo, an arrange, the
+                            // map's move): the counters are what say it moved.
+                            readonly property real gx: { effect.revision; effect.moveRev; return e ? (e.x - effect.viewX) * effect.zoom : 0; }
+                            readonly property real gy: { effect.revision; effect.moveRev; return e ? (e.y - effect.viewY) * effect.zoom : 0; }
+                            readonly property real gw: { effect.revision; return e ? e.width * effect.zoom : 0; }
+                            readonly property real gh: { effect.revision; return e ? e.height * effect.zoom : 0; }
                             readonly property bool away: { effect.viewX; effect.viewY; effect.zoom; effect.screenRects; effect.revision; return effect.entryAway(e); }
                             visible: mine && away && !effect.quiet && !effect.searchActive
                             readonly property real inset: Kirigami.Units.gridUnit * 1.6
@@ -1985,7 +2000,7 @@ Item {
                         z: 80000
                         anchors.horizontalCenter: parent.horizontalCenter
                         anchors.bottom: parent.bottom
-                        anchors.bottomMargin: 12
+                        anchors.bottomMargin: (hud.visible && hud.atBottom ? parent.height - hud.y : 0) + 12
                         width: hintRow.implicitWidth + 20
                         height: 26
                         visible: effect.grasp && effect.skinReveal > 0.5 && !effect.switcherActive
@@ -2109,10 +2124,15 @@ Item {
                         PC3.MenuItem { text: "Close";                icon.name: "window-close";          onTriggered: if (effect.closeSelection) effect.closeSelection() }
                         PC3.MenuItem { text: "Clear selection";      icon.name: "edit-select-none";      onTriggered: effect.clearSelection() }
                         PC3.MenuSeparator {}
-                        PC3.MenuItem { text: effect.pinTargetsPinned() ? "Unfloat" : "Float"; icon.name: "window-pin"; onTriggered: effect.togglePin() }
+                        PC3.MenuItem {
+                            // Read again when the selection changes in place (a Ctrl-click, a marquee).
+                            text: { effect.selectionRev; effect.revision; return effect.pinTargetsPinned() ? "Unfloat" : "Float"; }
+                            icon.name: "window-pin"
+                            onTriggered: effect.togglePin()
+                        }
                         PC3.MenuSeparator {}
                         PC3.MenuItem {
-                            text: effect.hasAppHome && effect.hasAppHome() ? "Open new windows of this app where KDE puts them" : "Open new windows of this app here"
+                            text: { effect.selectionRev; effect.revision; return effect.hasAppHome && effect.hasAppHome() ? "Open new windows of this app where KDE puts them" : "Open new windows of this app here"; }
                             icon.name: "go-home"
                             onTriggered: effect.hasAppHome() ? effect.forgetAppHome() : effect.setAppHome()
                         }
@@ -2125,7 +2145,8 @@ Item {
                         visible: view.screen === (effect.chromeScr || effect.primaryScreen) && effect.toastText !== ""
                         anchors.horizontalCenter: parent.horizontalCenter
                         anchors.bottom: parent.bottom
-                        anchors.bottomMargin: Kirigami.Units.largeSpacing * 3
+                        // Clear of a toolbar at the bottom, which it sat on.
+                        anchors.bottomMargin: (hud.visible && hud.atBottom ? parent.height - hud.y : 0) + Kirigami.Units.largeSpacing * 3
                         width: toastLabel.implicitWidth + Kirigami.Units.largeSpacing * 2
                         height: toastLabel.implicitHeight + Kirigami.Units.smallSpacing * 2
                         radius: Kirigami.Units.cornerRadius
@@ -2150,8 +2171,12 @@ Item {
                         visible: { effect.switcherActive; return view.screen === (effect.chromeScr || effect.primaryScreen) && effect.switcherActive; }
                         opacity: effect.switcherRise
                         anchors.horizontalCenter: parent.horizontalCenter
-                        anchors.top: hud.bottom
+                        // Below the toolbar, or above it when it sits at the bottom (the card
+                        // started at the screen's bottom edge there, out of sight).
+                        anchors.top: hud.atBottom ? undefined : hud.bottom
+                        anchors.bottom: hud.atBottom ? hud.top : undefined
                         anchors.topMargin: Kirigami.Units.largeSpacing
+                        anchors.bottomMargin: Kirigami.Units.largeSpacing
                         width: switchRow.implicitWidth + Kirigami.Units.largeSpacing * 2
                         height: switchRow.implicitHeight + Kirigami.Units.largeSpacing * 2
                         radius: 16

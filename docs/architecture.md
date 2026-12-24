@@ -216,7 +216,11 @@ the effect tells it what the canvas owns:
   the write as no move, and a pending size from `requestSize()` is asked
   for again. Cancel puts every window it moved back (`unsettle()`); with
   `FramesCarryWindows` a frame drag moves the target and the windows
-  together, so nothing is written and the transform follows.
+  together, so nothing is written and the transform follows. The
+  pass-through plugin finds the window under the pointer the same way (its
+  real frame plus its activity's target, `windowAt`), so `settle()` runs
+  while it is live too: until 2026-12 a window dragged in the overview took
+  the pointer at the bare spot it had left and not on its picture.
 - KWin's pointer position is a plane point. When the transform changes the
   shim warps it so it keeps its screen position; the cursor item is drawn
   at the screen position (`WorkspaceScene::updateCursor`), and screen edges
@@ -745,6 +749,15 @@ cluster's thread order, so a quick Alt+Tab did not reach the window used last, a
 reverse chord (Alt+Shift+Tab) opened KWin's switcher over the canvas's. The canvas now owns both
 reverse chords; KWin's *Walk Through Windows* and its reverse must be unbound. Scenario `228`
 presses the real chords: a tap, a second tap, a hold with Tab and Shift+Tab, the release, Meta+Tab.
+
+In game mode (a fullscreen window or a Steam game has the focus, `FullscreenPause`) the canvas
+stands aside, but the chord is still the task switcher: with KWin's own unbound, a chord that
+returned there left Alt+Tab doing nothing at all over a game or a fullscreen video until 2026-12.
+The chord steps without a scene (`switcherHidden`) and the release flips to the pick; with no
+plugin to see the release it flips at the press. A window that asks to stay out of task switchers
+(`skipSwitcher`) is left out of the pool, and with the active window not in it (the desktop or a
+panel has the focus) the first step back is the pool's last, as the first step on is its first
+(`Logic.switcherIndex`; it was the second last). `211` taps Alt+Tab over a fullscreen window.
 
 The bracket keys (`ClusterNextKey`, `ClusterPrevKey`; `[` and `]`) fly the
 camera between clusters in reading order - the centroids sorted top to
@@ -1443,9 +1456,19 @@ on the change itself would take the maximized rectangle for the free spot);
 `noteReturnedFree` holds the sampler when the flag clears and `restoreToPlane`
 puts the window at that plane spot under the view as it now is, 150 ms later,
 once KWin has applied its own restore. Closed canvas only: an open canvas absorbs
-a window's own geometry changes into the plane. Scenario `146` pins maximize and a
-KWin tile, and fails with the watchers off. KZones writes plain geometry and a
+a window's own geometry changes into the plane. Scenario `146` pins maximize, a
+KWin tile and fullscreen (maximize and the tile fail with the watchers off). KZones writes plain geometry and a
 zone number, so it takes the same path, but it is not installed in the nest.
+
+The flags are read as KWin 6 has them: `maximizeMode`, `tile`, `fullScreen`. Until 2026-12
+`isPlaneWindow` and `spotWorthy` read `maximizedHorizontally` and `maximizedVertically`, which are
+KDecoration's names and undefined on a KWin window, so a maximized window counted as a free one
+there (the frame authority reverted KWin's moves of it, the spot book recorded and restored its
+maximized rectangle). Fullscreen's flip was not watched (`fullScreenChanged`), so a video left
+fullscreen after a slide came back at its old screen spot. And the effect watched the windows
+before it read the saved view (`ViewX`): every spot sampled at load was off by that view, so
+after a reload a window maximized and restored without a move between went that far away; the
+view is read first now and every activity's target laid out before the windows are watched.
 
 ## Bookmarks
 
@@ -1497,17 +1520,68 @@ windows). A starting app's windows are put back only while a login brings the ap
 90 s after the effect loads (`spotLoginMs`; the owner's last four logins brought their apps back 7
 to 84 s after KWin started), judged as each window appears (`restoreSpot`, run by the new-window
 clock 900 ms later, so after Remember Window Positions has moved it). A running app's next window
-is a new one. Of the app's records not owned by an open window, `Logic.spotMatch` takes the same
-caption first, then the same size (within 8 px), then the same activity, the latest among equals,
-and the latest when nothing matches (an app with one window comes back where its last one was).
+is a new one, and so is one the hand has just asked for: a press of a button, or a launcher or
+menu taking the keys, in the 10 s before it (`deskTouchedAt`; scenario `232`). Only the last
+session's windows are candidates (`Logic.lastSessionSpots`): a record carries `o` while its window
+is open, so a reset leaves the mark behind, and a logout's closes all fall in the book's last 30 s.
+Of those not owned by an open window, `Logic.spotMatch` takes the same caption first, then the same
+size (within 8 px), then the same activity, the latest among equals. When neither caption nor size
+matches it takes an app's only record, and none out of several: until 2026-12-23 it took the
+latest of any age, a popup's included, and the window went off the screen to a spot never its own.
 The record is projected like every plane spot (`projectEntry`, so separate cameras park it when no
 frame holds it). A window put back off the screen stays there and the camera stays where it was
 left: the layout comes back around it. A starting app's spot comes before its home, and a window
 put back is not then centred by `NewWindowsInView`. The canvas open at the start, a maximized or
 tiled window and a float are left as they open.
 
-After the login, an app opened again opens where KDE places it, in front of the hand that asked for
-it, and its home and `NewWindowsInView` apply as to any new window. The first build put a restarted
+**Held there.** Another restorer runs after the canvas's. Remember Window Positions moves a
+one-window app's window once more a second after it appears (a backup try, its `restoreTimer` at
+1000 ms; the canvas's restore runs at 900 ms), and
+a browser's windows about 26 s after (its "perfect list" apps get 12 tries of a second, doubled by
+its login boost, then a fallback 2 s later), each to the screen spot it kept as the app last
+closed. On the plane that is somewhere else, and the move is neither a hand nor KWin's rule, so
+`classifyFrame` adopted it and the login's layout came apart again (the owner, 2026-12-03:
+"the window position remember is thoroughly broken"; the session before had ended in a hard reset,
+so the script's spots were older still). A window put back is held for `spotHoldMs` (45 s):
+`Logic.holdStep` puts back any move of its place the canvas did not write, onto the screen or off
+it, with a new size too (the size is the app's), up to `spotHoldCap` (6) times, so a rule that
+forces a place still wins. A hand on the window or a state KWin keeps (maximized, tiled,
+fullscreen, minimized) is the user taking it, and ends the hold at its next frame change; a flip
+of the maximized, tiled or fullscreen flag ends it at once (`stateFlipped`). Two moves end it
+rather than meet it (`Logic.holdYields`): a frame that fills the window's maximize area or a
+monitor across or down from its edge (KWin applies a maximize's geometry before it flips the flag,
+so the hold put the maximized size back at the held spot), and KWin rescuing the window from a
+monitor that went. With `FollowActivation` off, KDE pulling the activated window in ends it too
+(`classifyFrame`). A KWin pull is put back as ever but not counted as another restorer's.
+`state` counts the held moves (`held=`), and once the holds are over (`spotLoginMs` + `spotHoldMs` after the effect loads) the
+effect writes one journal line whatever the Perf knob, "kwin-canvas spots: a login put back N
+windows, held M moves by another restorer (app M), book K spots", which `doctor`'s `spots` line
+repeats.
+
+**What the book keeps.** A float (`onAllDesktops`) writes no record: it rides the screen and is
+never put back, so its record could only stand in for another of the app's windows at a spot that
+was never theirs. A record's `t` is when its window was last seen, as it closes too, moved or not:
+a window that stood still all day kept its morning `t`, and the trim took it for the app's oldest
+record. And the trim drops a record that repeats a newer or an owned one (`Logic.spotSame`: the
+same caption, size and activity within 32 px): the owner's Brave held eight records of which seven
+were popups, two sign-in windows at one spot among them.
+
+**A new window opens in front of you.** Everything else is placed by one rule
+(`NewWindowsInView`, `placeInFront`): the middle of the monitor under the pointer, less its panels,
+stepped 32 px off a window whose corner is there (`Logic.frontSpot`). It is written as the window
+is added, before its first paint, then again 900 ms later if the window has taken another size, and
+held like a login's window for 16 s (30 s in the first two and a half minutes, the script's login
+boost), at most three times, so a shortcut that moves a window gets through on its insisting; the
+overview's commit ends it, the hand having had its say on every window, and so does KZones putting
+the window in a zone (it sets `zone` on the window before it writes the frame). The
+state's `front=` counts the windows and `frontheld=` the moves put back. Left alone: a dialog or
+any window over another, a game, a maximized, tiled or fullscreen window, a float, an app with a
+home, another activity's window, and one that appears under a held button (a torn-off tab is in the
+hand). In the open overview only the old rescue runs. Before 2026-12-23 KWin's placement stood and
+only a window wholly off every monitor was brought in, so one that Remember Window Positions put
+half on a monitor or on the other one stayed: the owner's journal has Brave moved by -1320,1019
+3 ms after it opened, "random places instead of in front of me every single time". Scenario `212`.
+The first build put a restarted
 app's window back at any time and slid the desk after it when it was off the screen; on
 2026-11-19 the owner asked why new windows opened at random places: a widget's settings dialog,
 an app of one window, had gone back to where the last one stood and taken the desk 2615 px away
@@ -1523,11 +1597,13 @@ and after the canvas closes when it opened in between).
 
 `RestoreSpots` (on) turns the putting back and the writing off; the nest seeds it off, as it does the
 motion knobs, so a scenario never finds windows where an earlier one left them. `state` reports
-`spots=` (records held), `restored=` (windows put back this session) and `restoring=` (1 while a
+`spots=` (records held), `restored=` (windows put back this session), `held=` (their moves put back) and `restoring=` (1 while a
 login's apps may be put back). Scenario `231`: a parked window's spot in the book, the effect
 reloaded as at a login (the camera as the closed desk left it, the window put back and not flown
-to), a running app's second window left alone, a dialog given no spot, the knob off, and once the
-login is over an app opened again on the screen, not at its spot, with the desk where it was.
+to), the window held there against a script's moves (off the screen to off it, onto it, three
+running, and with a new size) and let go once it was maximized and back, a running app's second
+window left alone, a dialog given no spot, the knob off, once the login is over an app opened again
+on the screen, not at its spot, with the desk where it was, and the login's journal line.
 
 ## Next
 

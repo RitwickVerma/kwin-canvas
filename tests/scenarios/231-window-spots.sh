@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Ritwick Verma <verma1997@gmail.com>
 # SPDX-License-Identifier: GPL-2.0-or-later
 # shellcheck source=../tests/lib.sh
-scenario_desc="the canvas remembers where windows were on the plane: while a login brings the apps back (the effect loaded afresh), a starting app's window goes back to its spot, off the screen too, and the camera stays; a running app's second window, a dialog, and any app opened once the login is over open where KDE puts them, and RestoreSpots off leaves every window to KDE"
+scenario_desc="the canvas remembers where windows were on the plane: while a login brings the apps back (the effect loaded afresh), a starting app's window goes back to its spot, off the screen too, and the camera stays, and is held there against another restorer's later moves until the user takes it; a running app's second window, a dialog, and any app opened once the login is over open where KDE puts them, and RestoreSpots off leaves every window to KDE"
 run_scenario() {
     source tests/lib.sh
     local ksel=KCharSelect key=org.kde.kcharselect dlg="kwin-canvas spot dialog"
@@ -47,6 +47,8 @@ print(1 if any("%d %d" % (x["x"], x["y"]) == sys.argv[2] for x in b.get(sys.argv
     # A camera away from the origin, so a plane spot and a real frame differ.
     c "slide 2000 700" >/dev/null; sleep 1.5
     setcfg RestoreSpots true
+    # The new-window rule has its own scenario (212); its hold would stand against this one's moves.
+    setcfg NewWindowsInView false
     launch
     view
     assert_eq "an app the book does not know opens as KDE places it" "$(sget restored)" 0
@@ -62,6 +64,7 @@ print(1 if any("%d %d" % (x["x"], x["y"]) == sys.argv[2] for x in b.get(sys.argv
     assert_eq "a closed window's spot stays in the book" "$(record)" "$r"
     # The closed desk's camera is written a moment after its last landing (the slide above).
     sleep 2.5
+    local mark; mark=$(wc -l <"$LOG")
     nq org.kde.KWin /Effects org.kde.kwin.Effects.unloadEffect kwin-canvas >/dev/null 2>&1
     sleep 0.5
     nq org.kde.KWin /Effects org.kde.kwin.Effects.loadEffect kwin-canvas >/dev/null 2>&1
@@ -80,6 +83,37 @@ print(1 if any("%d %d" % (x["x"], x["y"]) == sys.argv[2] for x in b.get(sys.argv
     assert_eq "and the camera did not fly to it (x)" "$vx" "$lvx"
     assert_eq "and (y)" "$vy" "$lvy"
     assert_eq "so the window waits off the screen" "$(onscreen "$gx" "$gy")" 0
+
+    # Another restorer runs after the canvas's: Remember Window Positions moves the window once
+    # more a second after it appears, and a browser's about 26 s later, to the screen spot (and the
+    # size) it kept, which on the plane is elsewhere. Adopted, the login's layout came apart again
+    # (2026-12-03). The window is held at its spot: moved off the screen to off the screen (KWin's
+    # rule never moves a window so), onto the screen, three times running (past the fight rule's
+    # two), and with a new size, whose place is held and whose size is the app's.
+    local hx hy hw hh
+    read -r hx hy hw hh <<<"$(geom)"
+    place $((hx + 2400)) $((hy + 900))
+    place 300 200
+    place $((hx - 1700)) $((hy + 300))
+    read -r gx gy _ _ <<<"$(geom)"
+    assert_eq "a login's window put back is held at its spot against another restorer's moves" "$gx $gy" "$hx $hy"
+    kwinjs "workspace.stackingOrder.forEach(function (x) { if (String(x.caption).indexOf('$ksel') >= 0) x.frameGeometry = {x: 250, y: 150, width: x.frameGeometry.width + 60, height: x.frameGeometry.height + 40}; });" 1
+    local gw gh
+    read -r gx gy gw gh <<<"$(geom)"
+    assert_eq "a move with a new size: the place is held" "$gx $gy" "$hx $hy"
+    assert_eq "and the size is the app's" "$gw $gh" "$((hw + 60)) $((hh + 40))"
+    view
+    assert_true "the state line counts the held moves ($(sget held))" "$(sget held)" -ge 3
+    sleep 3.5
+    assert_eq "and the spot in the book is still the login's" "$(holds "$r")" 1
+    # The user takes the window (maximized and back): the hold is over, and a move is its own.
+    kwinjs "workspace.stackingOrder.forEach(function (x) { if (String(x.caption).indexOf('$ksel') >= 0) x.setMaximize(true, true); });" 1
+    kwinjs "workspace.stackingOrder.forEach(function (x) { if (String(x.caption).indexOf('$ksel') >= 0) x.setMaximize(false, false); });" 1.2
+    place $((WIDTH + 2600)) -300
+    read -r gx gy _ _ <<<"$(geom)"
+    assert_eq "once the user has had the window, a move is the window's own" "$gx $gy" "$((WIDTH + 2600)) -300"
+    # Its spot from now on, which the book has a few seconds later.
+    r="$((WIDTH + 2600 + vx)) $((-300 + vy))"
 
     # A running app's next window is a new one.
     launch
@@ -113,6 +147,7 @@ print(1 if any("%d %d" % (x["x"], x["y"]) == sys.argv[2] for x in b.get(sys.argv
     for i in $(seq 1 120); do c state; [ "$(sget restoring)" = 0 ] && break; sleep 1; done
     assert_eq "the login's restore ends" "$(sget restoring)" 0
     assert_eq "the book still has the window's spot" "$(holds "$r")" 1
+    kwriteconfig6 --file "$CONF/kwinrc" --group Effect-kwin-canvas --key NewWindowsInView --delete
     view
     local mvx=$vx mvy=$vy
     launch
@@ -122,6 +157,17 @@ print(1 if any("%d %d" % (x["x"], x["y"]) == sys.argv[2] for x in b.get(sys.argv
     assert_eq "it opens on the screen" "$(onscreen "$gx" "$gy")" 1
     assert_eq "and the desk stays where it was (x)" "$vx" "$mvx"
     assert_eq "and (y)" "$vy" "$mvy"
+
+    # Once the holds are over too, one journal line says what the login put back and held, the
+    # Perf knob off (doctor reads it).
+    local sum=""
+    for i in $(seq 1 70); do
+        sum=$(tail -n +"$((mark + 1))" "$LOG" | grep -a "kwin-canvas spots: " | tail -1 | sed 's/.*kwin-canvas spots: //')
+        [ -n "$sum" ] && break; sleep 1
+    done
+    echo "   spots: $sum"
+    assert_true "the login writes one line of what it put back and held ($sum)" \
+        "$(grep -cE '^a login put back 1 windows, held [3-9] moves by another restorer \(org\.kde\.kcharselect [3-9]\)' <<<"$sum")" -eq 1
 
     closeall
     kwriteconfig6 --file "$CONF/kwinrc" --group Effect-kwin-canvas --key WindowSpots --delete

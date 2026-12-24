@@ -193,9 +193,10 @@ Also running in the author's session, and not tested against the canvas beyond w
 test suite covers: KZones, Remember Window Positions and a blur effect. A tile (KZones, a KWin
 tile, a maximized window) moves as a whole room on the plane. Remember Window Positions keeps
 screen spots, which on the plane are not where a window was: the canvas keeps every window's plane
-spot itself and, while a login brings the apps back, puts their windows back after the script has
-run (`RestoreSpots`), so the layout comes back instead of piling up on one monitor. An app opened
-later opens where KDE places it.
+spot itself and, while a login brings the apps back, puts their windows back (`RestoreSpots`) and
+holds them there for 45 s against the script's later tries (a browser's come about 26 s in), so
+the layout comes back instead of piling up on one monitor. An app opened later opens where KDE
+places it.
 
 ## Use
 
@@ -308,8 +309,9 @@ the plugin) is the same as the repo's (a system install under `/usr/share` count
 whether the running session is older than the files it loaded (`main.qml` and the
 plugin need a relogin, `ui.qml` a `make hot`), whether a chord the canvas wants is
 held by a KDE action or shared with another, whether KDE's Zoom effect still owns
-Meta+wheel, where the fidelity ladder stands, what is enabled, and the effect's QML
-errors since boot. It exits 1 if anything FAILs. It changes nothing, with one
+Meta+wheel, where the fidelity ladder stands, what is enabled, what the last login put
+back where it was (and held against another restorer), and the effect's QML errors since
+boot. It exits 1 if anything FAILs. It changes nothing, with one
 footnote: reading the ladder calls the plugin's `load` once, which moves the
 plugin's cpu sample window forward (the effect's own reading in the next two
 seconds covers a shorter span), and the `ui.qml` check can only say it does not

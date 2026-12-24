@@ -731,6 +731,9 @@ Item {
             wid = String(w.wid !== undefined ? w.wid : w.id);
             minimized = !!w.min;
             kept = !!w.above;
+            // Written, not bound: a click toggles the item's own tick, which breaks a binding, and
+            // the next window's menu (kept unchanged at false) kept the last one's tick.
+            aboveItem.checked = kept;
             open(x, y);
         }
         PlasmaExtras.MenuItem {
@@ -749,10 +752,10 @@ Item {
             onClicked: view.ctl.act("minimize", { id: menu.wid })
         }
         PlasmaExtras.MenuItem {
+            id: aboveItem
             text: i18n("Keep above others")
             icon: "window-keep-above"
             checkable: true
-            checked: menu.kept
             onClicked: view.ctl.act("above", { id: menu.wid })
         }
         PlasmaExtras.MenuItem { separator: true }

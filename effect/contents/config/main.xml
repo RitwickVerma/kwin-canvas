@@ -325,11 +325,11 @@
             <default>true</default>
         </entry>
         <entry name="NewWindowsInView" type="Bool">
-            <label>A new window that appears wholly off every monitor (put back at an old spot by a script or by the app itself) is moved to the middle of the monitor under the pointer, so a new window always opens where you are looking.</label>
+            <label>A new window opens in the middle of the monitor under the pointer, and is held there for some seconds against a script that restores old positions. Dialogs, games, maximized and tiled windows, apps with a home of their own and a login's windows are left out.</label>
             <default>true</default>
         </entry>
         <entry name="RestoreSpots" type="Bool">
-            <label>Remember where every window was on the plane, and put the windows of an app that starts (after a login, a reboot, or closing and reopening it) back there, instead of piling them onto the screen. A running app's next window still opens where KDE places it.</label>
+            <label>After a login or a reboot, put the windows that were open when the last session ended back where they were on the plane, instead of piling them onto the screen. A window you open yourself, then or later, opens in front of you.</label>
             <default>true</default>
         </entry>
         <entry name="WindowSpots" type="String">
@@ -337,7 +337,7 @@
             <default>{}</default>
         </entry>
         <entry name="FullscreenPause" type="Bool">
-            <label>While a game has the focus and the canvas is closed - a fullscreen window (a game, a video), or a Steam game's window however it runs (borderless too) - the canvas stands aside: the screen corners are released, an activation does not fly, and the canvas's hold buttons and the wheel on the wallpaper go to the window.</label>
+            <label>While a game has the focus and the canvas is closed - a fullscreen window (a game, a video), or a Steam game's window however it runs (borderless too) - the canvas stands aside: the screen corners are released, an activation does not fly, and the canvas's hold buttons and the wheel on the wallpaper go to the window. The switcher's chord still switches windows, without the canvas.</label>
             <default>true</default>
         </entry>
         <entry name="SearchShortcut" type="String">

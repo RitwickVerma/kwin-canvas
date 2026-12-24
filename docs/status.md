@@ -44,6 +44,78 @@ and back to where it began, the dock approach, and a wallpaper that is not a pic
 to 12% (all on the compositor's main thread). The idle bob was the one decorative
 cost, 21% of a core zoomed out, and is gone.
 
+**New windows open in front of you (2026-12-23).** The owner: "why TF do windows keep openining at
+random ass places instead of in front of me every single time". From the live journal and the code:
+Remember Window Positions moved new windows to old spots (Brave by -1320,1019, 3 ms after it
+opened), the canvas brought back only windows wholly off every monitor, and for 90 s after a login
+the spot book put an app's window at any old record, matching or not. Now one rule places a new
+window (`placeInFront`, `Logic.frontSpot`): the middle of the monitor under the pointer, held
+against restorers for 16 s. The book serves logins only, with the last session's windows only
+(`Logic.lastSessionSpots`), and never a window the hand just asked for (`deskTouchedAt`). `doctor`
+warns while Remember Window Positions is on. The hold ends at the overview's commit (`183` found
+it undoing one) and when KZones zones the window. The model is in
+[architecture.md](architecture.md). Verified in the nest on 2026-12-23, each
+scenario in a fresh one: `10 20 116 146 170 183 206 212 216 226 231 232`, 120 pass, 0 fail (`20`'s
+two golden failures of the run before came from sharing a nest with `231`). Not verified: the
+live session, a real login, and KZones itself (its `zone` mark was read in its source, not run).
+
+**A bug-fix drive (2026-12-03).** The owner: "I think there are many bugs still and you need a
+bugfix drive". The live journal of this boot and the three before had no QML or JS error from the
+effect, so five read-only reviews went over the code by part (the frame authority and the spot
+book; the camera, slides and outputs; the interactions in main.qml; ui.qml, the satellites and the
+map plugin; the pass-through plugin and the CLI), about forty findings, each checked against the
+code before a fix. Fixed: the switcher in game mode (Alt+Tab, bound over KWin's, did nothing over
+a game or a fullscreen video, the owner's setup exactly); `isPlaneWindow` and `spotWorthy` read
+KDecoration's `maximizedHorizontally`/`Vertically`, undefined on a KWin 6 window (checked in
+`/usr/include/kwin/window.h`), so maximized windows were free ones there and the hold of the commit
+before could not end on a maximize; the hold yields to a maximize's geometry, an output rescue and
+a FollowActivation-off activation (`Logic.holdYields`); `fullScreenChanged` watched; the load order
+(windows were watched before `ViewX` was read; the owner's view is (-24041, 2293)); `endSlide`
+twice within its 32 ms hold; slides refused in a grasp and in a farewell, and a hand's action in the
+farewell takes the close first (`takeFarewell`); the commit's camera on the activity it enters; a
+closed activity switch saves the view; separate cameras' enter and fit on the camera's monitor and
+their parked spots in the restore paths; `settle()` while the pass-through is live; a drag whose
+delegate is rebuilt ends (`dropGesture`); the edge drag re-finds the held entry; arrange's order
+per mode; search hits follow the entries; chips, menu labels, the replica desk and a corner
+texture follow their counters; the switcher card, toast and hint clear a bottom toolbar; the
+switcher's reverse pick (`Logic.switcherIndex`) and `skipSwitcher`; the ground written only to
+desktops wearing it; the Canvas Map's keep-above tick; and in the plugin a CSD move's release taken
+before the chrome and idle checks, `m_grabGround` cleared with the hold, the hover left on a new
+window, the surface transformation refreshed on a same-surface motion, and the state line built in
+one `arg()` pass. In the CLI `doctor_session` reads system installs and `setup` reconfigures the
+effect. Verified so far: `make unit` (logic 440 with `holdYields` and `switcherIndex`, cli 210),
+`make lint`, `make plugin` builds. Not verified yet: the full suite in the nest (the
+scenarios above and `124 184 211 228` ran with it), the live session, and the plugin installed (root's copy, `make plugin-install-system`). Left open, from the
+reviews: the plugin dismissing an app popup on an outside press (the popup filter comes after the
+effects' filter), the late `setActive(false)` leave, a CSD drag's position at a zoom other than 1,
+the camera publish on an activity switch while open, persisting non-current activities' targets
+across sessions (only the current camera is saved), and a live delegate rebuild on every count
+change (the drag now ends cleanly instead of being kept).
+
+**A login's windows held at their spots (2026-12-03).** The owner: "The window position remember
+is thoroughly broken why do I get windows which I closed already still open when I reboot". Two
+causes, read from the live session's files and journal without driving it. The windows that
+reopened were Plasma's, not the canvas's: Plasma 6.8's fallback session restore relaunched
+Serein, Brave and Tandem from `~/.local/state/plasmasessionrestorestaterc`, which
+`plasma-fallback-session-save` writes only at a clean logout (14:01), and the session after it
+ended at 15:52:28 with no shutdown at all (the journal stops; NVIDIA VA-space mapping failures in
+the minutes before), so the 14:01 list came back, apps closed since included. The canvas cannot
+choose which apps start; the owner was told. The canvas's part: Remember Window Positions (on,
+for every app not on its blacklist, with its session restore) restores after the canvas does,
+once more 1 s after a window appears (its backup timer; the canvas's restore runs at 900 ms) and
+a browser's windows about 26 s after (12 tries of a second, doubled by its login boost, then
+2 s), to the screen spots it kept, and a move that is neither KWin's pull nor a hand was adopted:
+the login's spot was lost. That is read from the script's code; the journal agrees without
+proving it (with Perf on it shows Brave moved by something at 15:54:28, 26 s after it appeared, and
+put back only because the move looked like a pull, but Zed moved at the same moment and the script
+had no spot for Zed, so a focus flip's configure is as likely). Fixed: a window put back is held
+for 45 s (`Logic.holdStep`, `classifyFrame`'s "hold"), until the user takes it; floats write no
+record; a record's `t` is refreshed as its window closes; the trim drops repeats
+(`Logic.spotSame`: the owner's Brave had seven popup records of eight); one journal line per login
+(`kwin-canvas spots:`) and `doctor`'s `spots` line. Verified: `make unit` (logic 422: `holdStep`,
+`spotSame`, the trim's repeats; cli 210: the doctor line), `make lint`. Not verified yet: the
+nest (`231`'s new hold checks; a game was running), and live.
+
 **A resize in the hold smeared the blur (2026-12-02).** The owner: "resizing windows while
 holding mb4 makes the background transparent glitch incorrect geometry". The owner's Better Blur
 DX blurs every window but tandem (`BlurNonMatching`), so in the canvas every window sits on a
